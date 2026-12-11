@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { firebaseConfig, FAZENDA, ADMIN_EMAIL } from './config.js';
 import DADOS from './dados-iniciais.js';
+import { gerarPDF, gerarCSV } from './relatorios.js';
 
 // ---------------- Atualização do aplicativo ----------------
 const VERSAO = __VERSAO__;
@@ -194,7 +195,7 @@ const abas = () => [
 function render() {
   if (!S.user) return;
   const y = window.scrollY;
-  const telas = { inicio: telaInicio, estoque: telaEstoque, aplicacoes: telaAplicacoes, combustivel: telaCombustivel, mais: telaMais, vencimentos: telaVencimentos, historico: telaHistorico, usuarios: telaUsuarios, cadastros: telaCadastros, valores: telaValores };
+  const telas = { inicio: telaInicio, estoque: telaEstoque, aplicacoes: telaAplicacoes, combustivel: telaCombustivel, mais: telaMais, vencimentos: telaVencimentos, historico: telaHistorico, usuarios: telaUsuarios, cadastros: telaCadastros, valores: telaValores, relatorios: telaRelatorios };
   if (S.tela === 'valores' && !podeVerValores()) S.tela = 'inicio';
   $app.innerHTML = `
     <header class="topo">
@@ -316,6 +317,7 @@ function telaCombustivel() {
 function telaMais() {
   return `<div class="menu">
     <button data-ir="vencimentos">📅 Lotes e validades</button>
+    <button data-ir="relatorios">📊 Relatórios (PDF e Excel)</button>
     <button data-ir="historico">📜 Histórico de movimentações</button>
     ${isAdmin() ? '<button data-ir="cadastros">🗂️ Talhões e máquinas</button><button data-ir="usuarios">👥 Usuários e permissões</button>' : ''}
     <button data-acao="sair">🚪 Sair (${esc(S.user.email)})</button>
@@ -333,6 +335,100 @@ function telaHistorico() {
     <div class="card">${S.movs.map(linhaMov).join('') || '<p class="cinza-txt">Nenhuma movimentação.</p>'}</div>
     ${true ? '<small class="cinza-txt">Toque em uma movimentação para ver os detalhes, a foto ou excluir.</small>' : ''}`;
 }
+// ---------------- Relatórios ----------------
+const REL = { tipo: 'estoque', de: '', ate: '', talhao: '' };
+const TIPOS_REL = () => [
+  ['estoque', '📦 Estoque atual'], ['movimentos', '🔄 Entradas e saídas'], ['aplicacoes', '🚜 Aplicações por talhão'],
+  ['diesel', '⛽ Diesel'], ['lotes', '📅 Lotes e validades'], ...(podeVerValores() ? [['valores', '💰 Valores e vencimentos']] : [])
+];
+function telaRelatorios() {
+  if (!REL.ate) { REL.ate = hoje(); const d = new Date(); d.setDate(d.getDate() - 30); REL.de = d.toISOString().slice(0, 10); }
+  if (!TIPOS_REL().some(([k]) => k === REL.tipo)) REL.tipo = 'estoque';
+  const periodo = ['movimentos', 'aplicacoes', 'diesel', 'valores'].includes(REL.tipo);
+  return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Relatórios</h2>
+    <div class="card"><form id="fRel">
+      <label>Relatório<select name="tipo">${TIPOS_REL().map(([k, t]) => `<option value="${k}" ${REL.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${periodo ? `<div class="dupla"><label>De<input type="date" name="de" value="${REL.de}"></label><label>Até<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
+      ${REL.tipo === 'aplicacoes' ? `<label>Talhão<select name="talhao"><option value="">Todos</option>${S.talhoes.map((t) => `<option ${REL.talhao === t.nome ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></label>` : ''}
+      <div class="atalhos dois"><button type="button" class="btn primario" data-rel="pdf">📄 Gerar PDF</button><button type="button" class="btn" data-rel="csv">📊 Gerar Excel (CSV)</button></div>
+    </form>
+    <small class="cinza-txt">No celular abre a opção de salvar, mandar no WhatsApp ou imprimir. O CSV abre no Excel e no Google Planilhas.</small></div>`;
+}
+function montarRelatorio() {
+  const noPer = (d) => (!REL.de || (d || '') >= REL.de) && (!REL.ate || (d || '') <= REL.ate);
+  const per = `Período: ${dataBR(REL.de)} a ${dataBR(REL.ate)}`;
+  const t = REL.tipo;
+  if (t === 'estoque') {
+    const linhas = [];
+    SEGMENTOS.forEach((sg) => {
+      const ps = S.produtos.filter((p) => (SEGMENTOS.includes(p.segmento) ? p.segmento : 'Outros') === sg);
+      if (!ps.length) return;
+      linhas.push({ _grupo: 1, nome: sg.toUpperCase() });
+      ps.forEach((p) => linhas.push({ nome: p.nome, saldo: Number(p.qtd || 0), unid: p.unid, ativo: p.ativo, marca: p.marca, dose: p.dose }));
+    });
+    return { titulo: 'Estoque atual', subtitulo: `Posição em ${dataBR(hoje())} · ${S.produtos.length} produtos`, linhas,
+      colunas: [{ t: 'Produto', k: 'nome', larg: 38 }, { t: 'Saldo', k: 'saldo', num: 1, casas: 2 }, { t: 'Unid.', k: 'unid' }, { t: 'Princípio ativo / garantias', k: 'ativo' }, { t: 'Marca', k: 'marca' }, { t: 'Dose', k: 'dose' }] };
+  }
+  if (t === 'movimentos') {
+    const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação' };
+    const ms = S.movs.filter((m) => noPer(m.data)).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+    const res = {};
+    ms.forEach((m) => { const r = res[m.produtoNome] ||= { nome: m.produtoNome, unid: m.unid, ent: 0, sai: 0 }; const q = Number(m.qtd || 0); if (m.tipo === 'entrada' || (m.tipo === 'ajuste' && q > 0)) r.ent += Math.abs(q); else r.sai += Math.abs(q); });
+    return { titulo: 'Entradas e saídas de produtos', subtitulo: per + ` · ${ms.length} lançamentos`,
+      colunas: [{ t: 'Data', k: 'data' }, { t: 'Tipo', k: 'tipo' }, { t: 'Produto', k: 'prod' }, { t: 'Qtd.', k: 'qtd', num: 1, casas: 2 }, { t: 'Unid.', k: 'unid' }, { t: 'Talhão', k: 'talhao' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'forn' }, { t: 'Lançado por', k: 'usu' }, { t: 'Obs.', k: 'obs' }],
+      linhas: ms.map((m) => ({ data: dataBR(m.data), tipo: rot[m.tipo] || m.tipo, prod: m.produtoNome, qtd: m.tipo === 'ajuste' ? Number(m.qtd) : Math.abs(Number(m.qtd || 0)), unid: m.unid, talhao: m.talhao, nf: m.nf, forn: m.fornecedor, usu: m.usuarioNome, obs: m.obs })),
+      resumo: { titulo: 'Resumo por produto no período', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Entradas', k: 'ent', num: 1 }, { t: 'Saídas', k: 'sai', num: 1 }, { t: 'Unid.', k: 'unid' }], linhas: Object.values(res).sort((a, b) => a.nome.localeCompare(b.nome)) } };
+  }
+  if (t === 'aplicacoes') {
+    const as = S.aplic.filter((a) => noPer(a.data) && (!REL.talhao || a.talhao === REL.talhao)).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+    const linhas = []; const tot = {}; let area = 0;
+    as.forEach((a) => {
+      area += Number(a.area || 0);
+      linhas.push({ _grupo: 1, data: dataBR(a.data), talhao: a.talhao, area: Number(a.area || 0), prod: [a.operador, a.maquina, a.vazao ? fmt(a.vazao) + ' L/ha' : ''].filter(Boolean).join(' · '), obs: a.obs });
+      (a.itens || []).forEach((i) => { linhas.push({ prod: i.produtoNome, dose: Number(i.dose), unid: i.unid + '/ha', cons: Number(i.consumo) }); const r = tot[i.produtoNome] ||= { nome: i.produtoNome, unid: i.unid, cons: 0 }; r.cons += Number(i.consumo || 0); });
+    });
+    return { titulo: 'Aplicações' + (REL.talhao ? ' – ' + REL.talhao : ''), subtitulo: per + ` · ${as.length} aplicações · ${fmt(area, 1)} ha aplicados`,
+      colunas: [{ t: 'Data', k: 'data' }, { t: 'Talhão', k: 'talhao' }, { t: 'Área (ha)', k: 'area', num: 1, casas: 1 }, { t: 'Produto / operador', k: 'prod', larg: 55 }, { t: 'Dose', k: 'dose', num: 1, casas: 3 }, { t: 'Unid.', k: 'unid' }, { t: 'Consumo', k: 'cons', num: 1, casas: 2 }, { t: 'Obs.', k: 'obs' }],
+      linhas, resumo: { titulo: 'Consumo total por produto', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Consumo', k: 'cons', num: 1 }, { t: 'Unid.', k: 'unid' }], linhas: Object.values(tot).sort((a, b) => a.nome.localeCompare(b.nome)) } };
+  }
+  if (t === 'diesel') {
+    const cs = S.comb.filter((c) => noPer(c.data)).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+    const ent = cs.filter((c) => c.tipo === 'entrada').reduce((a, c) => a + Number(c.litros || 0), 0);
+    const sai = cs.filter((c) => c.tipo !== 'entrada').reduce((a, c) => a + Number(c.litros || 0), 0);
+    const pm = {}; cs.filter((c) => c.tipo !== 'entrada').forEach((c) => { const r = pm[c.maquina || '–'] ||= { maq: c.maquina || '–', litros: 0, n: 0 }; r.litros += Number(c.litros || 0); r.n++; });
+    return { titulo: 'Controle de diesel', subtitulo: per,
+      colunas: [{ t: 'Data', k: 'data' }, { t: 'Tipo', k: 'tipo' }, { t: 'Máquina', k: 'maq' }, { t: 'Litros', k: 'l', num: 1, casas: 0 }, { t: 'Horímetro', k: 'h', num: 1, casas: 1 }, { t: 'Operador', k: 'op' }, { t: 'Atividade', k: 'at' }, { t: 'NF', k: 'nf' }],
+      linhas: cs.map((c) => ({ data: dataBR(c.data), tipo: c.tipo === 'entrada' ? 'Entrada no tanque' : 'Abastecimento', maq: c.tipo === 'entrada' ? c.fornecedor : c.maquina, l: Number(c.litros || 0), h: c.horimetro || null, op: c.operador, at: c.atividade, nf: c.nf })),
+      totais: [['Entradas no tanque', fmt(ent, 0) + ' L'], ['Abastecimentos', fmt(sai, 0) + ' L'], ...(S.tanque ? [['Saldo atual do tanque', fmt(S.tanque.saldo, 0) + ' L']] : [])],
+      resumo: { titulo: 'Consumo por máquina no período', colunas: [{ t: 'Máquina', k: 'maq' }, { t: 'Abastecimentos', k: 'n', num: 1, casas: 0 }, { t: 'Litros', k: 'litros', num: 1, casas: 0 }], linhas: Object.values(pm) } };
+  }
+  if (t === 'lotes') {
+    const ls = [...S.lotes].sort((a, b) => (a.validade || '9999').localeCompare(b.validade || '9999'));
+    return { titulo: 'Lotes e validades', subtitulo: `Posição em ${dataBR(hoje())}`,
+      colunas: [{ t: 'Produto', k: 'p' }, { t: 'Lote', k: 'l' }, { t: 'Validade', k: 'v' }, { t: 'Situação', k: 's' }, { t: 'Qtd.', k: 'q', num: 1, casas: 2 }, { t: 'Unid.', k: 'u' }, { t: 'Obs.', k: 'o' }],
+      linhas: ls.map((l) => ({ p: l.produto, l: l.lote, v: dataBR(l.validade), s: situacaoLote(l.validade).txt, q: Number(l.qtd || 0), u: l.unid, o: l.obs })) };
+  }
+  if (t === 'valores' && podeVerValores()) {
+    const ns = S.notas.filter((n) => noPer(n.data)).sort((a, b) => (a.vencimento || '').localeCompare(b.vencimento || ''));
+    const est = S.produtos.filter((p) => (p.qtd || 0) > 0).map((p) => { const cu = custoUnit(p.id); return { nome: p.nome, saldo: Number(p.qtd), unid: p.unid, cu, valor: cu ? cu * p.qtd : null }; });
+    const tl = ns.reduce((a, n) => a + Number(n.valorLiquido || 0), 0); const ab = ns.filter((n) => !n.pago).reduce((a, n) => a + Number(n.valorLiquido || 0), 0);
+    return { titulo: 'Valores e vencimentos', subtitulo: per + ' (data de emissão das notas) · CONFIDENCIAL',
+      colunas: [{ t: 'Emissão', k: 'd' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'f' }, { t: 'Produto', k: 'p' }, { t: 'Qtd.', k: 'q', num: 1, casas: 2 }, { t: 'Unid.', k: 'u' }, { t: 'Valor bruto', k: 'vb', num: 1 }, { t: 'Valor líquido', k: 'vl', num: 1 }, { t: 'Vencimento', k: 'v' }, { t: 'Situação', k: 's' }],
+      linhas: ns.map((n) => ({ d: dataBR(n.data), nf: n.nf, f: n.fornecedor, p: n.produtoNome, q: Number(n.qtd || 0), u: n.unid, vb: Number(n.valorBruto || 0), vl: Number(n.valorLiquido || 0), v: dataBR(n.vencimento), s: n.pago ? 'Pago' : 'Em aberto' })),
+      totais: [['Total líquido das notas', reais(tl)], ['Em aberto', reais(ab)], ['Valor do estoque atual', reais(est.reduce((a, x) => a + (x.valor || 0), 0))]],
+      resumo: { titulo: 'Valor do estoque atual (R$)', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Saldo', k: 'saldo', num: 1 }, { t: 'Unid.', k: 'unid' }, { t: 'R$/unid.', k: 'cu', num: 1 }, { t: 'Valor (R$)', k: 'valor', num: 1 }], linhas: est.sort((a, b) => (b.valor || 0) - (a.valor || 0)) } };
+  }
+  return null;
+}
+async function gerarRelatorio(formato) {
+  const rel = montarRelatorio();
+  if (!rel) return;
+  if (!rel.linhas.length) { toast('Nada para mostrar nesse período', 'erro'); return; }
+  toast('Gerando ' + (formato === 'pdf' ? 'PDF' : 'Excel') + '…');
+  try { await (formato === 'pdf' ? gerarPDF : gerarCSV)(rel, FAZENDA, ehApp()); }
+  catch (e) { if (!/cancel/i.test(e?.message || '')) toast('Não foi possível gerar: ' + (e?.message || e), 'erro'); }
+}
+
 function telaCadastros() {
   return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Talhões</h2>
     <div class="card">${S.talhoes.map((t) => `<div class="linha"><span>${esc(t.nome)}</span><b>${fmt(t.area, 1)} ha</b><button class="x" data-excluir-talhao="${t.id}">✕</button></div>`).join('')}
@@ -759,6 +855,11 @@ async function importar() {
 function ligarEventos() {
   $app.querySelectorAll('[data-aba]').forEach((b) => b.onclick = () => irPara(b.dataset.aba));
   $app.querySelectorAll('[data-ir]').forEach((b) => b.onclick = () => irPara(b.dataset.ir));
+  const fRel = $app.querySelector('#fRel');
+  if (fRel) {
+    fRel.onchange = () => { const f = new FormData(fRel); REL.tipo = f.get('tipo'); if (f.get('de') !== null) REL.de = f.get('de'); if (f.get('ate') !== null) REL.ate = f.get('ate'); REL.talhao = f.get('talhao') || ''; render(); };
+    fRel.querySelectorAll('[data-rel]').forEach((b) => b.onclick = () => gerarRelatorio(b.dataset.rel));
+  }
   $app.querySelectorAll('[data-seg]').forEach((b) => b.onclick = () => { S.filtroSeg = b.dataset.seg; render(); });
   $app.querySelectorAll('[data-prod]').forEach((b) => b.onclick = () => detalheProduto(b.dataset.prod));
   $app.querySelectorAll('#conteudo [data-mov]').forEach((b) => b.onclick = () => detalheMov(b.dataset.mov));

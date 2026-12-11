@@ -21,3 +21,8 @@ Aba **💰 Valores**: valor do estoque, custo médio por produto, notas lançada
 Só aparece para o administrador principal (agrosaturconsultoria@gmail.com) e para quem ele marcar em
 *Mais → Usuários → "Pode ver valores e vencimentos"* (o proprietário). As regras do Firestore bloqueiam
 esses dados para os demais usuários, mesmo fora do app.
+
+## Relatórios (Mais → 📊 Relatórios)
+Estoque atual, entradas e saídas, aplicações por talhão, diesel, lotes e validades e — só para quem tem a
+permissão 💰 — valores e vencimentos. Cada um sai em **PDF** (com os logos, pronto para imprimir) ou **CSV**
+(abre no Excel/Google Planilhas). No celular abre o "Compartilhar": salvar, WhatsApp, Drive ou imprimir.
