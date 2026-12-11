@@ -510,7 +510,10 @@ function telaValores() {
       ${semPreco.length ? `<small class="cinza-txt">${semPreco.length} produto(s) com saldo ainda sem preço. Toque no produto para informar o preço de referência.</small>` : ''}
       <small class="cinza-txt">Preço = custo médio líquido das notas lançadas (com desconto e ICMS dispensado); sem nota, vale o preço de referência.</small>
     </div>
-    ${ehDono() ? `<div class="card"><h3>📥 Importar valores de notas</h3><p class="cinza-txt">Escolha o arquivo de valores enviado pela AgroSatur (.json). Os valores ficam só no banco protegido – nunca no código do app.</p><label class="btn">Escolher arquivo<input type="file" accept=".json,application/json" data-importar-notas hidden></label></div>` : ''}
+    ${ehDono() ? `<div class="card"><h3>📥 Importar valores de notas</h3><p class="cinza-txt">Escolha o arquivo de valores enviado pela AgroSatur (.json). Os valores ficam só no banco protegido – nunca no código do app.</p><label class="btn">Escolher arquivo<input type="file" data-importar-notas hidden></label>
+      <p class="cinza-txt">Se o arquivo não aparecer para escolher, abra-o, copie todo o texto e cole aqui:</p>
+      <textarea id="txtNotas" rows="3" placeholder="Cole aqui o conteúdo do arquivo de valores"></textarea>
+      <button class="btn" data-importar-texto>Importar texto colado</button></div>` : ''}
     <div class="card"><h3>🧾 Notas lançadas</h3>
       ${fs.slice().reverse().map((f) => `<div class="linha"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${dataBR(f.data)} · ${esc(f.itens.join(', '))} · venc. ${dataBR(f.vencimento)}</small></span><span class="acoes"><b>${reais(f.total)}</b>${f.pago ? `<button class="mini" data-reabrir="${esc(f.chave)}">✔ pago</button>` : ''}${isAdmin() ? `<button class="x" data-excluir-nota="${esc(f.chave)}">✕</button>` : ''}</span></div>`).join('') || '<p class="cinza-txt">Nenhuma nota com valor.</p>'}
     </div>`;
@@ -537,6 +540,21 @@ function formPreco(produtoId) {
     const v = num(f.get('preco')); if (!(v >= 0)) { toast('Preço inválido', 'erro'); return false; }
     const b = writeBatch(db); b.set(doc(db, 'precos', produtoId), { produtoNome: p.nome, custoUnit: v, ...quem(), atualizadoEm: serverTimestamp() }); gravar(b, 'Preço salvo');
   });
+}
+
+function importarNotasTexto(texto) {
+    try {
+      const j = JSON.parse(texto.slice(texto.indexOf('{') >= 0 && (texto.indexOf('[') < 0 || texto.indexOf('{') < texto.indexOf('[')) ? texto.indexOf('{') : texto.indexOf('['))); const ns = Array.isArray(j) ? j : j.notas;
+      if (!Array.isArray(ns) || !ns.length) throw new Error('arquivo sem notas');
+      const ja = new Set(S.notas.map((n) => (n.nf || '') + '|' + (n.produtoNome || '')));
+      const novas = ns.filter((n) => !ja.has((n.nf || '') + '|' + (n.produtoNome || '')));
+      if (!novas.length) return toast('Essas notas já foram importadas');
+      const tot = novas.reduce((a, n) => a + (n.valorLiquido || 0), 0);
+      if (!confirm(`Importar ${novas.length} lançamento(s) de notas, total líquido ${reais(tot)}?`)) return;
+      const bt = writeBatch(db);
+      novas.forEach((n) => { const p = S.produtos.find((x) => x.nome === n.produtoNome); bt.set(doc(collection(db, 'notas')), { ...n, produtoId: p ? p.id : '', pago: !!n.pago, ...quem(), criadoEm: serverTimestamp() }); });
+      gravar(bt, 'Valores importados');
+    } catch (e) { toast('Arquivo inválido: ' + e.message, 'erro'); }
 }
 
 // ---------------- Modais / formulários ----------------
@@ -891,19 +909,10 @@ function ligarEventos() {
   const inpN = $app.querySelector('[data-importar-notas]');
   if (inpN) inpN.onchange = async () => {
     const f = inpN.files[0]; if (!f) return;
-    try {
-      const j = JSON.parse(await f.text()); const ns = Array.isArray(j) ? j : j.notas;
-      if (!Array.isArray(ns) || !ns.length) throw new Error('arquivo sem notas');
-      const ja = new Set(S.notas.map((n) => (n.nf || '') + '|' + (n.produtoNome || '')));
-      const novas = ns.filter((n) => !ja.has((n.nf || '') + '|' + (n.produtoNome || '')));
-      if (!novas.length) return toast('Essas notas já foram importadas');
-      const tot = novas.reduce((a, n) => a + (n.valorLiquido || 0), 0);
-      if (!confirm(`Importar ${novas.length} lançamento(s) de notas, total líquido ${reais(tot)}?`)) return;
-      const bt = writeBatch(db);
-      novas.forEach((n) => { const p = S.produtos.find((x) => x.nome === n.produtoNome); bt.set(doc(collection(db, 'notas')), { ...n, produtoId: p ? p.id : '', pago: !!n.pago, ...quem(), criadoEm: serverTimestamp() }); });
-      gravar(bt, 'Valores importados');
-    } catch (e) { toast('Arquivo inválido: ' + e.message, 'erro'); }
+    importarNotasTexto(await f.text());
   };
+  const btTxt = $app.querySelector('[data-importar-texto]');
+  if (btTxt) btTxt.onclick = (e) => { e.stopPropagation(); const t = $app.querySelector('#txtNotas').value.trim(); if (!t) return toast('Cole o conteúdo do arquivo primeiro', 'erro'); importarNotasTexto(t); };
   const acoes = {
     'importar': importar, 'nova-aplicacao': formAplicacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'),
     'abastecer': () => formCombustivel('abastecimento'), 'entrada-diesel': () => formCombustivel('entrada'), 'config-tanque': formTanque,
