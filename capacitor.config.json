@@ -1,0 +1,6 @@
+{
+  "appId": "br.com.agrosatur.alvoradaestoque",
+  "appName": "Fazenda Alvorada - Estoque",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}

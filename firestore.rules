@@ -1,0 +1,80 @@
+rules_version = '2';
+// Regras de segurança – Alvorada Estoque (AgroSatur)
+// Cole este texto em Firebase > Firestore Database > Regras > Publicar
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function logado() { return request.auth != null; }
+    function email() { return request.auth.token.email.lower(); }
+    function dono() { return logado() && email() == 'agrosaturconsultoria@gmail.com'; }
+    function cadastro() { return get(/databases/$(database)/documents/usuarios/$(email())).data; }
+    function temCadastro() { return logado() && exists(/databases/$(database)/documents/usuarios/$(email())); }
+    function admin() { return dono() || (temCadastro() && cadastro().papel == 'admin'); }
+    function lanca() { return admin() || (temCadastro() && cadastro().papel == 'lanca'); }
+    function consulta() { return lanca() || (temCadastro() && cadastro().papel == 'consulta'); }
+    // Valores e vencimentos: só o administrador principal e quem ele marcar como "financeiro"
+    function financeiro() { return dono() || (temCadastro() && cadastro().get('financeiro', false) == true); }
+
+    match /usuarios/{e} {
+      allow read: if logado() && (admin() || e == email());
+      // só o administrador principal libera (ou retira) a permissão de ver valores
+      allow create, update: if dono() || (admin() && request.resource.data.get('financeiro', false) == false
+                                          && (resource == null || resource.data.get('financeiro', false) == false));
+      allow delete: if dono() || (admin() && resource.data.get('financeiro', false) == false);
+    }
+    match /notas/{id} {
+      allow read, create, update: if financeiro();
+      allow delete: if financeiro() && admin();
+    }
+    match /precos/{id} {
+      allow read, write: if financeiro();
+    }
+    match /produtos/{id} {
+      allow read: if consulta();
+      allow create, delete: if admin();
+      allow update: if admin() ||
+        (lanca() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qtd', 'atualizadoEm']));
+    }
+    match /config/{id} {
+      allow read: if consulta();
+      allow write: if lanca();
+    }
+    match /lotes/{id} {
+      allow read: if consulta();
+      allow create, update: if lanca();
+      allow delete: if admin();
+    }
+    match /movimentos/{id} {
+      allow read: if consulta();
+      allow create: if lanca();
+      allow update, delete: if admin();
+    }
+    match /aplicacoes/{id} {
+      allow read: if consulta();
+      allow create: if lanca();
+      allow update, delete: if admin();
+    }
+    match /combustivel/{id} {
+      allow read: if consulta();
+      allow create: if lanca();
+      allow update, delete: if admin();
+    }
+    match /fotos/{id} {
+      allow read: if consulta();
+      allow create: if lanca();
+      allow delete: if admin();
+    }
+    match /pendentes/{id} {
+      allow read: if consulta();
+      allow create, delete: if lanca();
+    }
+    match /maquinas/{id} {
+      allow read: if consulta();
+      allow write: if admin();
+    }
+    match /talhoes/{id} {
+      allow read: if consulta();
+      allow write: if admin();
+    }
+  }
+}
