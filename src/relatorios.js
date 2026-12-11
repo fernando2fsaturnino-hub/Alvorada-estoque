@@ -47,6 +47,10 @@ async function entregar(blob, arquivo, titulo, ehApp) {
     await Share.share({ title: titulo, dialogTitle: 'Salvar, enviar ou imprimir', files: [r.uri] });
     return;
   }
+  try {
+    const f = new File([blob], arquivo, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [f] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) { await navigator.share({ files: [f], title: titulo }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = arquivo; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);

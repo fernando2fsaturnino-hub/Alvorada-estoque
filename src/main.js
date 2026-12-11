@@ -23,6 +23,7 @@ let ultimaChecagem = 0;
 async function checarAtualizacao(manual = false) {
   if (!manual && Date.now() - ultimaChecagem < 30 * 60 * 1000) return;
   ultimaChecagem = Date.now();
+  if (!ehApp()) return checarVersaoSite(manual);
   try {
     const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store' });
     if (!r.ok) { if (manual) toast('Não foi possível verificar agora', 'erro'); return; }
@@ -34,8 +35,19 @@ async function checarAtualizacao(manual = false) {
     } else { S.atualizacao = null; if (manual) toast('Você já está na versão mais nova (' + VERSAO + ')'); }
   } catch { if (manual) toast('Sem internet para verificar atualização', 'erro'); }
 }
+// Versão web (iPhone / navegador): o site já é a versão nova; só precisa recarregar
+async function checarVersaoSite(manual) {
+  try {
+    const r = await fetch('./versao.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) { if (manual) toast('Não foi possível verificar agora', 'erro'); return; }
+    const j = await r.json();
+    if (VERSAO !== 'dev' && maisNova('v' + j.versao, VERSAO)) { S.atualizacao = { versao: j.versao, web: true }; agendarRender(); }
+    else { S.atualizacao = null; if (manual) toast('Você já está na versão mais nova (' + VERSAO + ')'); }
+  } catch { if (manual) toast('Sem internet para verificar atualização', 'erro'); }
+}
 function baixarAtualizacao() {
   if (!S.atualizacao) return;
+  if (S.atualizacao.web) { location.reload(); return; }
   toast('Baixando a nova versão... ao terminar, toque no arquivo para instalar');
   window.location.href = S.atualizacao.url;
 }

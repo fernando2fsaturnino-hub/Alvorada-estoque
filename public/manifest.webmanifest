@@ -1,0 +1,17 @@
+{
+ "name": "Fazenda Alvorada – Estoque",
+ "short_name": "Alvorada",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#ffffff",
+ "theme_color": "#1f5d1f",
+ "icons": [
+  {
+   "src": "./icone.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any maskable"
+  }
+ ]
+}
