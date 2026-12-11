@@ -11,6 +11,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      FB_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
     steps:
       - uses: actions/checkout@v5
 
@@ -76,3 +78,23 @@ jobs:
           gh release create "v1.0.${{ github.run_number }}" Alvorada-Estoque.apk \
             --title "Alvorada Estoque – versão 1.0.${{ github.run_number }}" \
             --notes "Baixe o arquivo Alvorada-Estoque.apk abaixo e envie para o celular." --latest
+
+      - name: Preparar site da fazenda (versão web, APK e aviso de versão)
+        run: |
+          mkdir -p dist/download
+          cp Alvorada-Estoque.apk dist/download/Alvorada-Estoque.apk
+          echo '{"versao": "1.0.${{ github.run_number }}", "apk": "https://alvorada-estoque.web.app/download/Alvorada-Estoque.apk"}' > dist/versao.json
+          cat dist/versao.json
+
+      - name: Publicar no Firebase Hosting
+        if: ${{ env.FB_SA != '' }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: alvorada-estoque
+
+      - name: Aviso se o Firebase Hosting ainda não foi configurado
+        if: ${{ env.FB_SA == '' }}
+        run: echo "::warning::Falta o segredo FIREBASE_SERVICE_ACCOUNT. Veja o LEIA-ME, seção 'Repositório privado'."
