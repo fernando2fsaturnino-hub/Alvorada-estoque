@@ -2,13 +2,12 @@
 // Para levar o app para outra fazenda, troque só este arquivo (e os dados iniciais).
 
 export const firebaseConfig = {
-  // >>> COLAR AQUI a configuração do projeto Firebase "alvorada-estoque" <<<
-  apiKey: "COLAR",
+  apiKey: "AIzaSyBbkpa80qnnb0a4hCQ3sfomBP2MlSw6TfM",
   authDomain: "alvorada-estoque.firebaseapp.com",
   projectId: "alvorada-estoque",
   storageBucket: "alvorada-estoque.firebasestorage.app",
-  messagingSenderId: "COLAR",
-  appId: "COLAR"
+  messagingSenderId: "853072333196",
+  appId: "1:853072333196:web:2ae37ddc3a575b6968eea9"
 };
 
 export const FAZENDA = {
