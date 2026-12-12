@@ -1344,3 +1344,8 @@ import('@capacitor/app').then(({ App }) => {
     App.exitApp();
   });
 }).catch(() => {});
+
+// versão web (iPhone): guarda o app no aparelho para abrir mesmo sem internet
+if (!ehApp() && 'serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
