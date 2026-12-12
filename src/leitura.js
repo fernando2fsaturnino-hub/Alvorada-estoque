@@ -59,6 +59,20 @@ CATÁLOGO (id | nome | unidade | marca | ativo):
 ${catalogo(ctx.produtos)}`;
 }
 
+function promptProduto(ctx) {
+  return `Você lê fotos de RÓTULOS, BULAS, GALÕES/EMBALAGENS ou NOTAS FISCAIS de insumos agrícolas no Brasil, para CADASTRAR produtos.
+Responda SOMENTE com um JSON válido, sem texto antes ou depois, neste formato:
+{"produtos":[{"nome":"nome comercial curto (ex.: Fox Xpro, Roundup WG)","marca":"fabricante","segmento":"um destes: ${ctx.segmentos.join(', ')}","unid":"L, kg ou doses","emb":número do volume/peso da embalagem em L ou kg ou null,"ativo":"princípio(s) ativo(s) com concentração, ou garantias do fertilizante","dose":"dose recomendada para soja/milho se aparecer, ex. 0,4 L/ha","jaCadastradoId":"id do catálogo se esse produto já existir, ou null"}]}
+
+Regras:
+- Líquidos em L; sólidos (pó, grânulos, WG, sementes de cobertura) em kg; inoculantes/biológicos vendidos em doses: "doses".
+- Uma nota fiscal pode ter vários produtos: um item para cada.
+- Não invente: o que não estiver legível fica vazio ou null.
+
+CATÁLOGO JÁ CADASTRADO (id | nome | unidade | marca | ativo):
+${catalogo(ctx.produtos)}`;
+}
+
 function extrairJSON(txt) {
   const t = String(txt || '').replace(/```json|```/g, '').trim();
   const i = t.indexOf('{'); const f = t.lastIndexOf('}');
@@ -74,11 +88,12 @@ export function mensagemErro(e) {
   return 'Não consegui ler a foto: ' + s.slice(0, 140);
 }
 
-// tipo: 'nota' ou 'caderno'
+// tipo: 'nota', 'caderno' ou 'produto'
 export async function lerFoto(app, dataUrl, tipo, ctx) {
   if (!ai) ai = getAI(app, { backend: new GoogleAIBackend() });
   const base64 = dataUrl.split(',')[1];
-  const partes = [{ text: tipo === 'caderno' ? promptCaderno(ctx) : promptNota(ctx) }, { inlineData: { mimeType: 'image/jpeg', data: base64 } }];
+  const texto = tipo === 'caderno' ? promptCaderno(ctx) : tipo === 'produto' ? promptProduto(ctx) : promptNota(ctx);
+  const partes = [{ text: texto }, { inlineData: { mimeType: 'image/jpeg', data: base64 } }];
   let ultimoErro;
   for (const nome of MODELOS) {
     try {

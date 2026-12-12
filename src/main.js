@@ -856,19 +856,21 @@ function notaDevolucao(b, { p, q, vd, nfDev, nfOrig, fornecedor, data, movId }) 
 function apagarPendente(id) { const b = writeBatch(db); b.delete(doc(db, 'pendentes', id)); b.commit().catch(() => {}); }
 
 // ---------------- Leitura automática de fotos (IA) ----------------
-const ctxLeitura = () => ({ produtos: S.produtos.map((p) => ({ id: p.id, nome: p.nome, unid: p.unid, marca: p.marca || '', ativo: p.ativo || '' })), talhoes: S.talhoes.map((t) => ({ nome: t.nome, area: t.area })), ano: hoje().slice(0, 4) });
+const ctxLeitura = () => ({ segmentos: SEGMENTOS, produtos: S.produtos.map((p) => ({ id: p.id, nome: p.nome, unid: p.unid, marca: p.marca || '', ativo: p.ativo || '' })), talhoes: S.talhoes.map((t) => ({ nome: t.nome, area: t.area })), ano: hoje().slice(0, 4) });
 
 function leitorFoto(tipoIni = 'nota') {
   const estado = { foto: null, arquivo: null, tipo: tipoIni };
   const { form, fechar } = modal('🤖 Lançar por foto', `
-    <div class="modo"><button type="button" data-tl="nota" class="${tipoIni === 'nota' ? 'ativo' : ''}">🧾 Nota fiscal</button><button type="button" data-tl="caderno" class="${tipoIni === 'caderno' ? 'ativo' : ''}">🚜 Caderno de aplicação</button></div>
+    <div class="modo"><button type="button" data-tl="nota" class="${tipoIni === 'nota' ? 'ativo' : ''}">🧾 Nota fiscal</button><button type="button" data-tl="caderno" class="${tipoIni === 'caderno' ? 'ativo' : ''}">🚜 Caderno de aplicação</button>${isAdmin() ? `<button type="button" data-tl="produto" class="${tipoIni === 'produto' ? 'ativo' : ''}">📦 Produto novo</button>` : ''}</div>
     <p class="cinza-txt" id="dicaLeitor"></p>
     ${blocoFoto()}
     <button type="button" class="btn primario largo" data-ler>🤖 Ler a foto e conferir</button>
     <button type="button" class="btn largo" data-so-foto>📤 Só enviar a foto (lançar depois)</button>`, () => false);
   const dica = () => { form.querySelector('#dicaLeitor').innerHTML = estado.tipo === 'nota'
     ? 'Foto da <b>nota de entrada ou de devolução</b>, inteira e bem iluminada. O app identifica o tipo, os produtos, quantidades, lote e validade. Você confere antes de salvar.'
-    : 'Foto da <b>ficha / caderno de aplicação</b>. O app lê data, talhão, área e as doses. Você confere cada aplicação antes de dar baixa no estoque.'; };
+    : estado.tipo === 'produto' ? 'Foto do <b>rótulo, bula, galão ou da nota</b> do produto que ainda não está cadastrado. O app preenche nome, marca, princípio ativo, unidade e embalagem. Você confere antes de salvar.'
+    : 'Foto da <b>ficha / caderno de aplicação</b>. O app lê data, talhão, área e as doses. Você confere cada aplicação antes de dar baixa no estoque.'; dicaSoFoto(); };
+  const dicaSoFoto = () => { const b = form.querySelector('[data-so-foto]'); if (b) b.hidden = estado.tipo === 'produto'; };
   dica();
   form.querySelectorAll('[data-tl]').forEach((bt) => bt.onclick = () => { estado.tipo = bt.dataset.tl; form.querySelectorAll('[data-tl]').forEach((x) => x.classList.toggle('ativo', x === bt)); dica(); });
   ligarFoto(form, estado);
@@ -878,6 +880,7 @@ function leitorFoto(tipoIni = 'nota') {
     const grande = await fotoParaLeitura(estado.arquivo).catch(() => estado.foto);
     fechar(); executarLeitura(estado.tipo, grande, estado.foto, {});
   };
+  dicaSoFoto();
   form.querySelector('[data-so-foto]').onclick = () => {
     if (!estado.foto) return toast('Tire ou escolha a foto', 'erro');
     const b = writeBatch(db);
@@ -895,7 +898,9 @@ async function executarLeitura(tipo, fotoGrande, fotoPequena, extra) {
   try {
     const r = await lerFoto(fbApp, fotoGrande, tipo, ctxLeitura());
     m.remove();
-    if (tipo === 'caderno') revisarAplicacoes(r.aplicacoes || [], fotoPequena, extra); else revisarNota(r, fotoPequena, extra);
+    if (tipo === 'caderno') revisarAplicacoes(r.aplicacoes || [], fotoPequena, extra);
+    else if (tipo === 'produto') revisarProdutos(r.produtos || [], extra);
+    else revisarNota(r, fotoPequena, extra);
   } catch (e) { console.error(e); m.remove(); toast(mensagemErro(e), 'erro'); }
 }
 
@@ -917,7 +922,7 @@ function revisarNota(r, foto, extra) {
   const linha = (it, i) => `<div class="item-lido">
       <div class="item-lido-cab"><label class="chk"><input type="checkbox" name="ok${i}" checked> Lançar</label><small>Na nota: <b>${esc(it.descricao || '?')}</b>${it.quantidade ? ` · ${fmt(Number(it.quantidade), 2)} ${esc(it.unidadeNota || '')}` : ''}</small></div>
       <select name="p${i}">${optProdutos(prodPorId(it.produtoId) ? it.produtoId : '')}</select>
-      ${prodPorId(it.produtoId) ? '' : '<small class="alerta-txt">Produto não identificado no cadastro – escolha acima ou desmarque.</small>'}
+      ${prodPorId(it.produtoId) ? '' : `<small class="alerta-txt">Produto não identificado no cadastro – escolha acima, cadastre ou desmarque.</small>${isAdmin() ? `<button type="button" class="btn mini-btn" data-cad-item="${i}">➕ Cadastrar este produto</button>` : ''}`}
       <div class="dupla"><label>Quantidade (unid. do estoque)<input name="q${i}" inputmode="decimal" value="${numBR(it.quantidade)}"></label>${fin ? `<label>Valor do item (R$)<input name="v${i}" inputmode="decimal" value="${numBR(it.valorTotal)}"></label>` : ''}</div>
       <div class="dupla so-entrada"><label>Lote<input name="l${i}" value="${esc(it.lote || '')}"></label><label>Validade<input type="date" name="val${i}" value="${dataOk(it.validade)}"></label></div></div>`;
   const { form, fechar } = modal('🤖 Conferir nota lida', `
@@ -960,6 +965,11 @@ function revisarNota(r, foto, extra) {
   });
   const mostra = () => { const dev = form.tipo.value === 'devolucao'; form.querySelectorAll('.so-entrada').forEach((x) => x.hidden = dev); form.querySelectorAll('.so-devol').forEach((x) => x.hidden = !dev); };
   form.tipo.onchange = mostra; mostra();
+  form.querySelectorAll('[data-cad-item]').forEach((bt) => bt.onclick = () => {
+    const i = Number(bt.dataset.cadItem); const it = itens[i];
+    const un = /kg|sc|saco|g\b/i.test(it.unidadeNota || '') ? 'kg' : /dose/i.test(it.unidadeNota || '') ? 'doses' : 'L';
+    formProduto(null, { nome: it.descricao || '', unid: un, semQtd: true, depois: (id) => { const sel = form['p' + i]; sel.innerHTML = optProdutos(id); sel.value = id; bt.remove(); } });
+  });
   const vf = form.querySelector('[data-ver-foto-lida]');
   if (vf) vf.onclick = () => { const m = document.createElement('div'); m.className = 'modal visor'; m.innerHTML = `<div class="sheet"><div class="sheet-cab"><h3>Foto</h3><button class="x">✕</button></div><img src="${foto}" class="foto-grande"></div>`; document.body.appendChild(m); m.querySelector('.x').onclick = () => m.remove(); };
   void fechar;
@@ -1113,17 +1123,21 @@ function formTanque() {
   });
 }
 
-function formProduto(p = null) {
-  modal(p ? 'Editar produto' : 'Cadastrar produto', `
-    <label>Nome comercial<input name="nome" value="${esc(p?.nome || '')}" required></label>
-    <div class="dupla"><label>Segmento<select name="segmento">${SEGMENTOS.map((s) => `<option ${p?.segmento === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
-    <label>Unidade<select name="unid">${['L', 'kg', 'doses'].map((u) => `<option ${p?.unid === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
-    ${p ? '' : '<label>Quantidade inicial<input name="qtd" inputmode="decimal" value="0"></label>'}
-    <div class="dupla"><label>Embalagem (L ou kg)<input name="emb" inputmode="decimal" value="${p?.emb ?? ''}"></label><label>Marca<input name="marca" value="${esc(p?.marca || '')}"></label></div>
-    <label>Princípio ativo / garantias<input name="ativo" value="${esc(p?.ativo || '')}"></label>
-    <label>Dose<input name="dose" value="${esc(p?.dose || '')}"></label>
-    <label>Observações<input name="obs" value="${esc(p?.obs || '')}"></label>
+function formProduto(p = null, pre = null) {
+  const v = p || pre || {};
+  const { form, fechar } = modal(p ? 'Editar produto' : pre?.titulo || 'Cadastrar produto', `
+    ${!p && !pre?.lido ? '<button type="button" class="btn largo" data-cad-foto>🤖 Preencher pela foto (rótulo, bula, galão ou nota)</button>' : ''}
+    ${pre?.lido ? '<p class="aviso-ia">🤖 Dados lidos da foto. <b>Confira antes de salvar.</b></p>' : ''}
+    <label>Nome comercial<input name="nome" value="${esc(v.nome || '')}" required></label>
+    <div class="dupla"><label>Segmento<select name="segmento">${SEGMENTOS.map((s) => `<option ${v.segmento === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+    <label>Unidade<select name="unid">${['L', 'kg', 'doses'].map((u) => `<option ${v.unid === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
+    ${p || pre?.semQtd ? '' : '<label>Quantidade inicial em estoque<input name="qtd" inputmode="decimal" value="0"></label>'}
+    <div class="dupla"><label>Embalagem (L ou kg)<input name="emb" inputmode="decimal" value="${numBR(v.emb)}"></label><label>Marca<input name="marca" value="${esc(v.marca || '')}"></label></div>
+    <label>Princípio ativo / garantias<input name="ativo" value="${esc(v.ativo || '')}"></label>
+    <label>Dose<input name="dose" value="${esc(v.dose || '')}"></label>
+    <label>Observações<input name="obs" value="${esc(v.obs || '')}"></label>
     <button class="btn primario largo">Salvar</button>`, (f) => {
+    if (!p && S.produtos.some((x) => x.nome.toLowerCase() === f.get('nome').trim().toLowerCase()) && !confirm('Já existe um produto com esse nome. Cadastrar mesmo assim?')) return false;
     const dados = { nome: f.get('nome').trim(), segmento: f.get('segmento'), unid: f.get('unid'), emb: num(f.get('emb')) || null, marca: f.get('marca'), ativo: f.get('ativo'), dose: f.get('dose'), obs: f.get('obs'), atualizadoEm: serverTimestamp() };
     const b = writeBatch(db);
     if (p) b.update(doc(db, 'produtos', p.id), dados);
@@ -1132,9 +1146,28 @@ function formProduto(p = null) {
       const q = num(f.get('qtd')) || 0;
       b.set(doc(db, 'produtos', id), { ...dados, qtd: q });
       if (q) b.set(doc(collection(db, 'movimentos')), { tipo: 'entrada', produtoId: id, produtoNome: dados.nome, unid: dados.unid, qtd: q, data: hoje(), obs: 'Saldo inicial no cadastro', ...quem(), criadoEm: serverTimestamp() });
+      if (pre?.depois) { const novoId = id; setTimeout(() => pre.depois(novoId), 400); }
     }
     gravar(b, 'Produto salvo');
   });
+  const cf = form.querySelector('[data-cad-foto]');
+  if (cf) cf.onclick = () => { if (pre?.depois) return toast('Use a foto da nota já lida ou preencha à mão', 'erro'); fechar(); leitorFoto('produto'); };
+}
+
+function revisarProdutos(lista, extra) {
+  if (!lista.length) { toast('Não identifiquei produto na foto. Tente outra foto ou cadastre à mão.', 'erro'); return; }
+  const novos = lista.filter((x) => !prodPorId(x.jaCadastradoId));
+  const ja = lista.filter((x) => prodPorId(x.jaCadastradoId)).map((x) => prodPorId(x.jaCadastradoId).nome);
+  if (ja.length) toast('Já cadastrado: ' + ja.join(', '));
+  const abrir = (i) => {
+    if (i >= novos.length) return;
+    const x = novos[i];
+    formProduto(null, { lido: true, titulo: novos.length > 1 ? `Produto ${i + 1} de ${novos.length} (lido da foto)` : 'Cadastrar produto (lido da foto)',
+      nome: x.nome, marca: x.marca, segmento: SEGMENTOS.includes(x.segmento) ? x.segmento : 'Outros', unid: ['L', 'kg', 'doses'].includes(x.unid) ? x.unid : 'L', emb: Number(x.emb) || '', ativo: x.ativo, dose: x.dose,
+      depois: () => abrir(i + 1) });
+  };
+  if (novos.length) abrir(0);
+  void extra;
 }
 
 function formLote() {
