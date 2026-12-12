@@ -263,10 +263,11 @@ function telaInicio() {
       <button class="btn primario" data-acao="nova-aplicacao">🚜 Nova aplicação</button>
       <button class="btn" data-acao="nova-saida">➖ Saída de produto</button>
       <button class="btn" data-acao="nova-entrada">➕ Entrada (NF)</button>
+      <button class="btn" data-acao="nova-devolucao">↩️ Devolução (NF)</button>
       <button class="btn" data-acao="abastecer">⛽ Abastecer máquina</button>
     </div>` : ''}
     ${S.pend.length ? `<div class="card destaque"><h3>📷 Lançamentos por foto aguardando (${S.pend.length})</h3>
-      ${S.pend.map((p) => `<div class="linha"><span>${p.tipo === 'entrada' ? 'Entrada' : 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
+      ${S.pend.map((p) => `<div class="linha"><span>${({ entrada: 'Entrada', devolucao: 'Devolução' })[p.tipo] || 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
         <span class="acoes"><button class="mini" data-pend-foto="${p.fotoId}">ver</button>${podeLancar() ? `<button class="mini" data-pend-lancar="${p.id}">lançar</button>` : ''}${isAdmin() ? `<button class="x" data-pend-descartar="${p.id}">✕</button>` : ''}</span></div>`).join('')}</div>` : ''}
     ${t ? `<div class="card"><h3>Tanque de diesel</h3><div class="barra"><div style="width:${pct ?? 0}%"></div></div>
       <p><b>${fmt(t.saldo, 0)} L</b>${t.capacidade ? ` de ${fmt(t.capacidade, 0)} L` : ''}</p></div>` : ''}
@@ -280,7 +281,7 @@ function telaInicio() {
 function linhaMov(m) {
   const sinal = m.tipo === 'entrada' ? '+' : m.tipo === 'ajuste' ? (m.qtd >= 0 ? '+' : '') : '−';
   const q = m.tipo === 'ajuste' ? m.qtd : Math.abs(m.qtd);
-  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação' }[m.tipo] || m.tipo;
+  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação', devolucao: 'Devolução' }[m.tipo] || m.tipo;
   return `<div class="linha mov ${m.tipo}" data-mov="${m.id}"><span>${esc(m.produtoNome)}<small>${dataBR(m.data)} · ${rot}${m.talhao ? ' · ' + esc(m.talhao) : ''}${m.nf ? ' · NF ' + esc(m.nf) : ''} · ${esc(m.usuarioNome || '')}${m.fotoId ? ' · 📷' : ''}</small></span><b>${sinal}${fmt(q, 2)} ${esc(m.unid)}</b></div>`;
 }
 function telaEstoque() {
@@ -400,7 +401,7 @@ function montarRelatorio() {
       colunas: [{ t: 'Produto', k: 'nome', larg: 38 }, { t: 'Saldo', k: 'saldo', num: 1, casas: 2 }, { t: 'Unid.', k: 'unid' }, { t: 'Princípio ativo / garantias', k: 'ativo' }, { t: 'Marca', k: 'marca' }, { t: 'Dose', k: 'dose' }] };
   }
   if (t === 'movimentos') {
-    const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação' };
+    const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação', devolucao: 'Devolução' };
     const ms = S.movs.filter((m) => noPer(m.data)).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
     const res = {};
     ms.forEach((m) => { const r = res[m.produtoNome] ||= { nome: m.produtoNome, unid: m.unid, ent: 0, sai: 0 }; const q = Number(m.qtd || 0); if (m.tipo === 'entrada' || (m.tipo === 'ajuste' && q > 0)) r.ent += Math.abs(q); else r.sai += Math.abs(q); });
@@ -517,7 +518,7 @@ function telaValores() {
       <div class="kpi ${prox30 ? 'alerta' : ''}"><b class="kpi-rs">${reais(prox30)}</b><span>vence em até 30 dias</span></div>
       <div class="kpi"><b>${abertas.length}</b><span>faturas em aberto</span></div>
     </div>
-    ${podeLancar() ? '<button class="btn primario largo" data-acao="nova-entrada">➕ Entrada com nota fiscal e valor</button>' : ''}
+    ${podeLancar() ? '<button class="btn primario largo" data-acao="nova-entrada">➕ Entrada com nota fiscal e valor</button><button class="btn largo" data-acao="nova-devolucao">↩️ Devolução ao fornecedor (desconta do a pagar)</button>' : ''}
     <div class="card"><h3>📅 Vencimentos das faturas</h3>
       ${Object.keys(porVenc).length ? Object.entries(porVenc).map(([v, lista]) => { const d = diasPara(v); const cls = d === null ? 'cinza' : d < 0 ? 'vermelho' : d <= 30 ? 'amarelo' : 'verde';
         return `<div class="venc-grupo"><div class="linha"><span><b>${v === 'sem data' ? 'Sem vencimento' : dataBR(v)}</b><small>${d === null ? '' : d < 0 ? `venceu há ${-d} dias` : d === 0 ? 'vence hoje' : `faltam ${d} dias`}</small></span><span class="tag ${cls}">${reais(lista.reduce((a, f) => a + f.total, 0))}</span></div>
@@ -649,10 +650,10 @@ async function verFoto(fotoId, titulo = 'Foto') {
 }
 
 function formMovimento(tipo, produtoId = '', pendente = null) {
-  const titulos = { entrada: 'Entrada de produto', saida: 'Saída de produto', ajuste: 'Ajuste de estoque (contagem)' };
+  const titulos = { entrada: 'Entrada de produto', saida: 'Saída de produto', ajuste: 'Ajuste de estoque (contagem)', devolucao: 'Devolução ao fornecedor' };
   const estado = { modo: pendente ? 'digitado' : 'digitado', foto: null };
   const alterna = tipo === 'ajuste' || pendente ? '' : `<div class="modo"><button type="button" data-modo="digitado" class="ativo">⌨️ Digitado</button><button type="button" data-modo="foto">📷 Por foto</button></div>
-    <div class="dica-foto" hidden>Tire a foto da <b>nota fiscal</b>${tipo === 'saida' ? ', da <b>requisição</b> ou dos <b>produtos retirados</b>' : ' ou dos <b>produtos recebidos</b>'}. Se souber, preencha produto e quantidade e o estoque já é atualizado. Se não, salve só a foto e o responsável faz o lançamento depois.</div>
+    <div class="dica-foto" hidden>Tire a foto da <b>${tipo === 'devolucao' ? 'nota fiscal de devolução' : 'nota fiscal'}</b>${tipo === 'saida' ? ', da <b>requisição</b> ou dos <b>produtos retirados</b>' : tipo === 'devolucao' ? '' : ' ou dos <b>produtos recebidos</b>'}. Se souber, preencha produto e quantidade e o estoque já é atualizado. Se não, salve só a foto e o responsável faz o lançamento depois.</div>
     <div class="area-foto" hidden>${blocoFoto()}</div>`;
   const corpo = `${alterna}
     ${pendente ? `<button type="button" class="btn mini-btn" data-verfoto>📷 Ver a foto enviada${pendente.nota ? ' · ' + esc(pendente.nota) : ''}</button>` : ''}
@@ -664,6 +665,13 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
       ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valores (só você e quem tem permissão vê)</b>
         <div class="dupla"><label>Valor total da nota p/ este produto (R$)<input name="vbruto" inputmode="decimal" placeholder="bruto"></label><label>Valor líquido pago (R$)<input name="vliq" inputmode="decimal" placeholder="com desconto"></label></div>
         <label>Vencimento da fatura<input type="date" name="vencfat"></label></div>` : ''}` : ''}
+    ${tipo === 'devolucao' ? `<label>NF de devolução<input name="nf"></label><label>Fornecedor<input name="fornecedor" list="dlForn"></label>
+      <datalist id="dlForn">${[...new Set(S.movs.filter((m) => m.fornecedor).map((m) => m.fornecedor))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <label>NF original da compra (opcional)<input name="nforig" list="dlNfs"></label>
+      <datalist id="dlNfs">${[...new Set(S.notas.filter((n) => n.nf && n.valorLiquido > 0).map((n) => n.nf))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valor devolvido (só você e quem tem permissão vê)</b>
+        <label>Valor da devolução deste produto (R$)<input name="vdev" inputmode="decimal"></label>
+        <small class="cinza-txt">Se informar a NF original, o valor é descontado da fatura dela no "a pagar".</small></div>` : ''}` : ''}
     ${tipo === 'saida' ? `<label>Destino / talhão<input name="talhao" list="dlTalhoes"></label><datalist id="dlTalhoes">${S.talhoes.map((t) => `<option value="${esc(t.nome)}">`).join('')}</datalist>` : ''}
     <label>Observação<input name="obs" value="${esc(pendente?.nota || '')}"></label>
     <button class="btn primario largo" id="btSalvar">Salvar</button>`;
@@ -681,14 +689,14 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     }
     if (!p) { toast('Escolha o produto', 'erro'); return false; }
     if (isNaN(q) || q < 0) { toast('Quantidade inválida', 'erro'); return false; }
-    let delta = tipo === 'entrada' ? q : tipo === 'saida' ? -q : q - (p.qtd || 0);
-    if (tipo === 'saida' && q > (p.qtd || 0) && !confirm(`O saldo de ${p.nome} é ${fmt(p.qtd, 2)} ${p.unid}. Lançar a saída mesmo assim?`)) return false;
+    let delta = tipo === 'entrada' ? q : (tipo === 'saida' || tipo === 'devolucao') ? -q : q - (p.qtd || 0);
+    if ((tipo === 'saida' || tipo === 'devolucao') && q > (p.qtd || 0) && !confirm(`O saldo de ${p.nome} é ${fmt(p.qtd, 2)} ${p.unid}. Lançar ${tipo === 'devolucao' ? 'a devolução' : 'a saída'} mesmo assim?`)) return false;
     const b = writeBatch(db);
     let fotoId = pendente?.fotoId || '';
     if (estado.foto) fotoId = salvarFoto(b, estado.foto, { tipo, produtoNome: p.nome });
     const mref = doc(collection(db, 'movimentos'));
     b.set(mref, { tipo, produtoId: p.id, produtoNome: p.nome, unid: p.unid, qtd: tipo === 'ajuste' ? delta : q, data: f.get('data'), fotoId,
-      nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', talhao: f.get('talhao') || '', obs: f.get('obs') || '', ...quem(), criadoEm: serverTimestamp() });
+      nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', talhao: f.get('talhao') || '', obs: f.get('obs') || '', ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '' } : {}), ...quem(), criadoEm: serverTimestamp() });
     b.update(doc(db, 'produtos', p.id), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
     if (tipo === 'entrada' && (f.get('lote') || f.get('validade'))) {
       b.set(doc(collection(db, 'lotes')), { produtoId: p.id, produto: p.nome, lote: f.get('lote') || '', validade: f.get('validade') || '', qtd: q, unid: p.unid, obs: f.get('nf') ? 'NF ' + f.get('nf') : '', ...quem(), criadoEm: serverTimestamp() });
@@ -699,8 +707,19 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
       b.set(doc(collection(db, 'notas')), { data: f.get('data'), nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', produtoId: p.id, produtoNome: p.nome, qtd: q, unid: p.unid,
         valorBruto: !isNaN(vb) ? vb : liq, valorLiquido: liq, valorUnit: q ? liq / q : null, vencimento: f.get('vencfat') || '', pago: false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
     }
+    if (tipo === 'devolucao' && podeVerValores() && f.get('vdev')) {
+      const vd = num(f.get('vdev'));
+      if (!isNaN(vd) && vd > 0) {
+        // nota negativa: entra na mesma fatura da NF original (mesmo nº e vencimento) e abate o "a pagar"
+        const nfo = (f.get('nforig') || '').trim();
+        const orig = nfo ? S.notas.find((n) => n.nf === nfo && n.valorLiquido > 0) : null;
+        b.set(doc(collection(db, 'notas')), { tipo: 'devolucao', data: f.get('data'), nf: orig ? orig.nf : (f.get('nf') || ''), nfDevolucao: f.get('nf') || '', fornecedor: f.get('fornecedor') || orig?.fornecedor || '',
+          produtoId: p.id, produtoNome: p.nome + ' (devolução)', qtd: -q, unid: p.unid, valorBruto: -vd, valorLiquido: -vd, valorUnit: q ? vd / q : null,
+          vencimento: orig ? orig.vencimento || '' : '', pago: orig ? !!orig.pago : false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
+      }
+    }
     if (pendente) b.delete(doc(db, 'pendentes', pendente.id));
-    gravar(b, tipo === 'ajuste' ? `Estoque ajustado para ${fmt(q, 2)} ${p.unid}` : 'Lançamento salvo');
+    gravar(b, tipo === 'ajuste' ? `Estoque ajustado para ${fmt(q, 2)} ${p.unid}` : tipo === 'devolucao' ? 'Devolução lançada – estoque atualizado' : 'Lançamento salvo');
   });
   const sel = form.querySelector('[name=produto]');
   const und = () => { const p = prodPorId(sel.value); form.querySelector('#und').textContent = p ? `(${p.unid})` : ''; };
@@ -718,7 +737,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
 
 function detalheMov(id) {
   const mv = S.movs.find((x) => x.id === id); if (!mv) return;
-  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Baixa por aplicação' }[mv.tipo];
+  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Baixa por aplicação', devolucao: 'Devolução ao fornecedor' }[mv.tipo];
   const { m } = modal(rot, `
     <dl><dt>Produto</dt><dd>${esc(mv.produtoNome)}</dd><dt>Quantidade</dt><dd>${fmt(Math.abs(mv.qtd), 3)} ${esc(mv.unid)}</dd><dt>Data</dt><dd>${dataBR(mv.data)}</dd>
     ${mv.nf ? `<dt>Nota fiscal</dt><dd>${esc(mv.nf)}</dd>` : ''}${mv.fornecedor ? `<dt>Fornecedor</dt><dd>${esc(mv.fornecedor)}</dd>` : ''}${mv.talhao ? `<dt>Talhão</dt><dd>${esc(mv.talhao)}</dd>` : ''}
@@ -870,9 +889,10 @@ async function excluirMov(id) {
   const mv = S.movs.find((x) => x.id === id); if (!mv || !isAdmin()) return;
   if (mv.tipo === 'aplicacao') return toast('Esta baixa veio de uma aplicação. Exclua a aplicação na aba Aplicações.', 'erro');
   if (!confirm(`Excluir este lançamento de ${mv.produtoNome} e corrigir o estoque?`)) return;
-  const delta = mv.tipo === 'entrada' ? -mv.qtd : mv.tipo === 'saida' ? mv.qtd : -mv.qtd;
+  const delta = mv.tipo === 'entrada' ? -mv.qtd : (mv.tipo === 'saida' || mv.tipo === 'devolucao') ? mv.qtd : -mv.qtd;
   const b = writeBatch(db);
   b.delete(doc(db, 'movimentos', id));
+  if (mv.tipo === 'devolucao' && S.fin) S.notas.filter((n) => n.movimentoId === id).forEach((n) => b.delete(doc(db, 'notas', n.id)));
   if (prodPorId(mv.produtoId)) b.update(doc(db, 'produtos', mv.produtoId), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
   gravar(b, 'Lançamento excluído e estoque corrigido');
 }
@@ -952,7 +972,7 @@ function ligarEventos() {
   const btTxt = $app.querySelector('[data-importar-texto]');
   if (btTxt) btTxt.onclick = (e) => { e.stopPropagation(); const t = $app.querySelector('#txtNotas').value.trim(); if (!t) return toast('Cole o conteúdo do arquivo primeiro', 'erro'); importarNotasTexto(t); };
   const acoes = {
-    'importar': importar, 'nova-aplicacao': formAplicacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'),
+    'importar': importar, 'nova-aplicacao': formAplicacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'), 'nova-devolucao': () => formMovimento('devolucao'),
     'abastecer': () => formCombustivel('abastecimento'), 'entrada-diesel': () => formCombustivel('entrada'), 'config-tanque': formTanque,
     'atualizar': baixarAtualizacao, 'checar-versao': () => checarAtualizacao(true),
     'novo-produto': () => formProduto(), 'novo-lote': formLote, 'sair': () => confirm('Sair do aplicativo?') && signOut(auth)

@@ -64,7 +64,7 @@ main { padding: 12px 12px 96px; max-width: 760px; margin: 0 auto; }
 .linha span { min-width: 0; }
 .linha small, .item small { display: block; color: var(--cinza); font-size: 12px; margin-top: 2px; }
 .linha b { white-space: nowrap; }
-.mov.entrada b { color: var(--verde2); } .mov.saida b, .mov.aplicacao b { color: #b23b1e; } .mov.ajuste b { color: #6d4c9c; }
+.mov.entrada b { color: var(--verde2); } .mov.saida b, .mov.aplicacao b { color: #b23b1e; } .mov.ajuste b { color: #6d4c9c; } .mov.devolucao b { color: #c46a00; }
 .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 20px; text-align: center; white-space: nowrap; }
 .tag small { display: block; font-weight: 400; }
 .tag.verde { background: #e5f4dc; color: #2e6b1a; } .tag.amarelo { background: #fff3cd; color: #8a6300; } .tag.vermelho { background: #fdecea; color: #c62828; } .tag.cinza { background: #eee; color: #666; }
