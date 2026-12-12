@@ -440,9 +440,9 @@ function montarRelatorio() {
     const sai = cs.filter((c) => c.tipo !== 'entrada').reduce((a, c) => a + Number(c.litros || 0), 0);
     const pm = {}; cs.filter((c) => c.tipo !== 'entrada').forEach((c) => { const r = pm[c.maquina || '–'] ||= { maq: c.maquina || '–', litros: 0, n: 0 }; r.litros += Number(c.litros || 0); r.n++; });
     return { titulo: 'Controle de diesel', subtitulo: per,
-      colunas: [{ t: 'Data', k: 'data' }, { t: 'Tipo', k: 'tipo' }, { t: 'Máquina', k: 'maq' }, { t: 'Litros', k: 'l', num: 1, casas: 0 }, { t: 'Horímetro', k: 'h', num: 1, casas: 1 }, { t: 'Operador', k: 'op' }, { t: 'Atividade', k: 'at' }, { t: 'NF', k: 'nf' }],
-      linhas: cs.map((c) => ({ data: dataBR(c.data), tipo: c.tipo === 'entrada' ? 'Entrada no tanque' : 'Abastecimento', maq: c.tipo === 'entrada' ? c.fornecedor : c.maquina, l: Number(c.litros || 0), h: c.horimetro || null, op: c.operador, at: c.atividade, nf: c.nf })),
-      totais: [['Entradas no tanque', fmt(ent, 0) + ' L'], ['Abastecimentos', fmt(sai, 0) + ' L'], ...(S.tanque ? [['Saldo atual do tanque', fmt(S.tanque.saldo, 0) + ' L']] : [])],
+      colunas: [{ t: 'Data', k: 'data' }, { t: 'Tipo', k: 'tipo' }, { t: 'Máquina', k: 'maq' }, { t: 'Litros', k: 'l', num: 1, casas: 0 }, { t: 'Horímetro', k: 'h', num: 1, casas: 1 }, { t: 'Operador', k: 'op' }, { t: 'Atividade', k: 'at' }, { t: 'NF', k: 'nf' }, ...(podeVerValores() ? [{ t: 'R$/L', k: 'pl', num: 1, casas: 2 }, { t: 'Total (R$)', k: 'tot', num: 1, casas: 2 }] : [])],
+      linhas: cs.map((c) => { const n = S.notas.find((x) => x.combustivelId === c.id); return { data: dataBR(c.data), tipo: c.tipo === 'entrada' ? 'Entrada no tanque' : 'Abastecimento', maq: c.tipo === 'entrada' ? c.fornecedor : c.maquina, l: Number(c.litros || 0), h: c.horimetro || null, op: c.operador, at: c.atividade, nf: c.nf, pl: n && n.qtd ? n.valorLiquido / n.qtd : null, tot: n ? n.valorLiquido : null }; }),
+      totais: [['Entradas no tanque', fmt(ent, 0) + ' L'], ['Abastecimentos', fmt(sai, 0) + ' L'], ...(podeVerValores() ? (() => { const ns = S.notas.filter((n) => n.tipo === 'diesel' && noPer(n.data) && n.qtd > 0); const tv = ns.reduce((a, n) => a + n.valorLiquido, 0); const tl = ns.reduce((a, n) => a + n.qtd, 0); return tl ? [['Gasto com diesel no período', reais(tv)], ['Preço médio', reais(tv / tl) + '/L']] : []; })() : []), ...(S.tanque ? [['Saldo atual do tanque', fmt(S.tanque.saldo, 0) + ' L']] : [])],
       resumo: { titulo: 'Consumo por máquina no período', colunas: [{ t: 'Máquina', k: 'maq' }, { t: 'Abastecimentos', k: 'n', num: 1, casas: 0 }, { t: 'Litros', k: 'litros', num: 1, casas: 0 }], linhas: Object.values(pm) } };
   }
   if (t === 'lotes') {
@@ -536,6 +536,9 @@ function telaValores() {
         return `<div class="venc-grupo"><div class="linha"><span><b>${v === 'sem data' ? 'Sem vencimento' : dataBR(v)}</b><small>${d === null ? '' : d < 0 ? `venceu há ${-d} dias` : d === 0 ? 'vence hoje' : `faltam ${d} dias`}</small></span><span class="tag ${cls}">${reais(lista.reduce((a, f) => a + f.total, 0))}</span></div>
         ${lista.map((f) => `<div class="linha sub"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${esc(f.itens.join(', '))} · emitida ${dataBR(f.data)}</small></span><span class="acoes"><b>${reais(f.total)}</b><button class="mini" data-pagar="${esc(f.chave)}">pago</button></span></div>`).join('')}</div>`; }).join('') : '<p class="cinza-txt">Nenhuma fatura em aberto.</p>'}
     </div>
+    ${precosDiesel().length ? `<div class="card"><h3>⛽ Preço do diesel</h3>
+      ${precosDiesel().slice().reverse().slice(0, 12).map((n) => `<div class="linha"><span>${dataBR(n.data)} · ${fmt(n.qtd, 0)} L<small>${esc(n.fornecedor || '')}${n.nf ? ' · NF ' + esc(n.nf) : ''}</small></span><b>${reais(n.valorLiquido / n.qtd)}/L</b></div>`).join('')}
+      ${precoDieselTxt()}</div>` : ''}
     <div class="card"><h3>💰 Valor dos produtos em estoque</h3>
       ${prods.filter((x) => (x.p.qtd || 0) > 0).sort((a, b) => (b.valor || 0) - (a.valor || 0)).map((x) => `<div class="linha" data-preco="${x.p.id}"><span>${esc(x.p.nome)}<small>${fmt(x.p.qtd, 2)} ${esc(x.p.unid)} × ${x.cu ? reais(x.cu) + '/' + esc(x.p.unid) : 'sem preço – toque para informar'}</small></span><b>${x.valor !== null ? reais(x.valor) : '–'}</b></div>`).join('') || '<p class="cinza-txt">Sem produtos com saldo.</p>'}
       ${semPreco.length ? `<small class="cinza-txt">${semPreco.length} produto(s) com saldo ainda sem preço. Toque no produto para informar o preço de referência.</small>` : ''}
@@ -1100,17 +1103,35 @@ function formCombustivel(tipo) {
     <button class="btn primario largo">Salvar abastecimento</button>` : `
     <div class="dupla"><label>Data<input type="date" name="data" value="${hoje()}" required></label><label>Litros<input name="litros" inputmode="decimal" required></label></div>
     <div class="dupla"><label>Nota fiscal<input name="nf"></label><label>Fornecedor<input name="fornecedor"></label></div>
+    ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valor do diesel (só você e quem tem permissão vê)</b>
+      <div class="dupla"><label>Preço por litro (R$/L)<input name="precoL" inputmode="decimal" placeholder="ex. 6,29"></label><label>Valor total da nota (R$)<input name="totalD" inputmode="decimal"></label></div>
+      <label>Vencimento da fatura<input type="date" name="vencD"></label>
+      ${precoDieselTxt()}</div>` : ''}
     <label>Observação<input name="obs"></label>
     <button class="btn primario largo">Salvar entrada</button>`;
   modal(tipo === 'abastecimento' ? 'Abastecer máquina' : 'Entrada de diesel no tanque', corpo, (f) => {
     const l = num(f.get('litros')); if (!(l > 0)) { toast('Informe os litros', 'erro'); return false; }
     const b = writeBatch(db);
-    b.set(doc(collection(db, 'combustivel')), { tipo, data: f.get('data'), litros: l, maquina: f.get('maquina') || '', horimetro: num(f.get('horimetro')) || null, operador: f.get('operador') || '', atividade: f.get('atividade') || '', nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', obs: f.get('obs') || '', ...quem(), criadoEm: serverTimestamp() });
+    const cref = doc(collection(db, 'combustivel'));
+    if (tipo === 'entrada' && podeVerValores()) {
+      let pl = num(f.get('precoL')); let tot = num(f.get('totalD'));
+      if (!(tot > 0) && pl > 0) tot = Math.round(pl * l * 100) / 100;
+      if (!(pl > 0) && tot > 0) pl = tot / l;
+      if (tot > 0) b.set(doc(collection(db, 'notas')), { tipo: 'diesel', data: f.get('data'), nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', produtoId: 'diesel', produtoNome: 'Diesel', qtd: l, unid: 'L',
+        valorBruto: tot, valorLiquido: tot, valorUnit: pl, vencimento: f.get('vencD') || '', pago: false, combustivelId: cref.id, ...quem(), criadoEm: serverTimestamp() });
+    }
+    b.set(cref, { tipo, data: f.get('data'), litros: l, maquina: f.get('maquina') || '', horimetro: num(f.get('horimetro')) || null, operador: f.get('operador') || '', atividade: f.get('atividade') || '', nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', obs: f.get('obs') || '', ...quem(), criadoEm: serverTimestamp() });
     b.set(doc(db, 'config', 'tanque'), { saldo: increment(tipo === 'entrada' ? l : -l) }, { merge: true });
     gravar(b, tipo === 'entrada' ? 'Entrada de diesel salva' : 'Abastecimento salvo');
   });
 }
 
+function precosDiesel() { return S.notas.filter((n) => n.tipo === 'diesel' && n.qtd > 0 && n.valorLiquido > 0).sort((a, b) => (a.data || '').localeCompare(b.data || '')); }
+function precoDieselTxt() {
+  const ps = precosDiesel(); if (!ps.length) return '';
+  const u = ps[ps.length - 1]; const med = ps.reduce((a, n) => a + n.valorLiquido, 0) / ps.reduce((a, n) => a + n.qtd, 0);
+  return `<small class="cinza-txt">Última compra: ${reais(u.valorLiquido / u.qtd)}/L em ${dataBR(u.data)} · média: ${reais(med)}/L</small>`;
+}
 function formTanque() {
   const t = S.tanque || {};
   modal('Configurar tanque de diesel', `
@@ -1228,6 +1249,7 @@ function excluirComb(id) {
   const c = S.comb.find((x) => x.id === id); if (!c || !confirm('Excluir este registro de diesel e corrigir o saldo do tanque?')) return;
   const b = writeBatch(db);
   b.delete(doc(db, 'combustivel', id));
+  if (S.fin) S.notas.filter((n) => n.combustivelId === id).forEach((n) => b.delete(doc(db, 'notas', n.id)));
   b.set(doc(db, 'config', 'tanque'), { saldo: increment(c.tipo === 'entrada' ? -c.litros : c.litros) }, { merge: true });
   gravar(b, 'Registro excluído');
 }
