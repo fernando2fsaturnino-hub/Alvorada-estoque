@@ -31,7 +31,8 @@ service cloud.firestore {
     }
     match /produtos/{id} {
       allow read: if consulta();
-      allow create, delete: if admin();
+      allow create: if admin() || (lanca() && request.resource.data.qtd == 0);
+      allow delete: if admin();
       allow update: if admin() ||
         (lanca() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qtd', 'atualizadoEm']));
     }
@@ -67,6 +68,11 @@ service cloud.firestore {
     match /operacoes/{id} {
       allow read: if consulta();
       allow create, update: if lanca();
+      allow delete: if admin();
+    }
+    match /solicitacoes/{id} {
+      allow read: if consulta();
+      allow create: if lanca();
       allow delete: if admin();
     }
     match /pendentes/{id} {

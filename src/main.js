@@ -76,7 +76,7 @@ const auth = initializeAuth(fbApp, { persistence: [indexedDBLocalPersistence, br
 const S = {
   user: null, papel: null, nomeUsuario: '', fin: false,
   produtos: [], lotes: [], movs: [], aplic: [], comb: [],
-  maquinas: [], talhoes: [], usuarios: [], pend: [], oper: [], tanque: null, notas: [], precos: [],
+  maquinas: [], talhoes: [], usuarios: [], pend: [], oper: [], solic: [], tanque: null, notas: [], precos: [],
   tela: 'inicio', filtroSeg: 'Todos', busca: '', online: navigator.onLine,
   pendentes: false, carregado: false, atualizacao: null
 };
@@ -196,6 +196,7 @@ function iniciarDados() {
   ouvir(query(collection(db, 'combustivel'), orderBy('data', 'desc'), limit(800)), 'comb');
   ouvir(collection(db, 'maquinas'), 'maquinas', ord);
   ouvir(collection(db, 'talhoes'), 'talhoes', ord);
+  ouvir(collection(db, 'solicitacoes'), 'solic');
   ouvir(query(collection(db, 'operacoes'), orderBy('inicio', 'desc'), limit(200)), 'oper');
   ouvir(collection(db, 'pendentes'), 'pend', (a) => a.sort((x, y) => (y.data || '').localeCompare(x.data || '')));
   const un = onSnapshot(doc(db, 'config', 'tanque'), (d) => { S.tanque = d.exists() ? d.data() : null; agendarRender(); });
@@ -267,9 +268,10 @@ function telaInicio() {
       <button class="btn" data-acao="nova-aplicacao">🚜 Nova aplicação</button>
       <button class="btn" data-acao="nova-saida">➖ Saída de produto</button>
       <button class="btn" data-acao="nova-entrada">➕ Entrada (NF)</button>
-      <button class="btn" data-acao="nova-devolucao">↩️ Devolução (NF)</button>
+      <button class="btn" data-acao="nova-devolucao">↩️ Devolução / venda</button>
       <button class="btn" data-acao="abastecer">⛽ Abastecer máquina</button>
     </div>` : ''}
+    ${cardSolicitacoes()}
     ${cardOperacoes()}
     ${S.pend.length ? `<div class="card destaque"><h3>📷 Lançamentos por foto aguardando (${S.pend.length})</h3>
       ${S.pend.map((p) => `<div class="linha"><span>${({ entrada: 'Entrada', devolucao: 'Devolução', nota: 'Nota fiscal', aplicacao: 'Caderno de aplicação' })[p.tipo] || 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
@@ -283,10 +285,11 @@ function telaInicio() {
       ${ult.length ? ult.map(linhaMov).join('') : '<p class="cinza-txt">Nenhuma movimentação ainda.</p>'}
     </div>`;
 }
+function rotuloMov(m) { return m.tipo === 'devolucao' ? (m.destino === 'terceiros' ? 'Venda a terceiros' : 'Devolução') : ({ entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação' }[m.tipo] || m.tipo); }
 function linhaMov(m) {
   const sinal = m.tipo === 'entrada' ? '+' : m.tipo === 'ajuste' ? (m.qtd >= 0 ? '+' : '') : '−';
   const q = m.tipo === 'ajuste' ? m.qtd : Math.abs(m.qtd);
-  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Aplicação', devolucao: 'Devolução' }[m.tipo] || m.tipo;
+  const rot = rotuloMov(m);
   return `<div class="linha mov ${m.tipo}" data-mov="${m.id}"><span>${esc(m.produtoNome)}<small>${dataBR(m.data)} · ${rot}${m.talhao ? ' · ' + esc(m.talhao) : ''}${m.nf ? ' · NF ' + esc(m.nf) : ''} · ${esc(m.usuarioNome || '')}${m.fotoId ? ' · 📷' : ''}</small></span><b>${sinal}${fmt(q, 2)} ${esc(m.unid)}</b></div>`;
 }
 function telaEstoque() {
@@ -318,7 +321,7 @@ function telaAplicacoes() {
       <small>${esc(a.operador || '')}${a.maquina ? ' · ' + esc(a.maquina) : ''}${a.vazao ? ' · ' + fmt(a.vazao) + ' L/ha' : ''}</small>
       <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
       ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}${a.fotoId ? `<button class="mini" data-op-foto="${a.fotoId}">📷 foto</button>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
-      ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : ''}
+      ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : podeLancar() ? (S.solic.some((x) => x.alvoId === a.id) ? '<small class="cinza-txt">Exclusão solicitada – aguardando o administrador</small>' : `<button class="mini" data-pedir-exc="aplicacao|${a.id}">Pedir exclusão</button>`) : ''}
     </div>`).join('') || '<div class="vazio">Nenhuma aplicação registrada.</div>'}</div>`;
 }
 function consumoMaquinas() {
@@ -413,7 +416,7 @@ function montarRelatorio() {
     ms.forEach((m) => { const r = res[m.produtoNome] ||= { nome: m.produtoNome, unid: m.unid, ent: 0, sai: 0 }; const q = Number(m.qtd || 0); if (m.tipo === 'entrada' || (m.tipo === 'ajuste' && q > 0)) r.ent += Math.abs(q); else r.sai += Math.abs(q); });
     return { titulo: 'Entradas e saídas de produtos', subtitulo: per + ` · ${ms.length} lançamentos`,
       colunas: [{ t: 'Data', k: 'data' }, { t: 'Tipo', k: 'tipo' }, { t: 'Produto', k: 'prod' }, { t: 'Qtd.', k: 'qtd', num: 1, casas: 2 }, { t: 'Unid.', k: 'unid' }, { t: 'Talhão', k: 'talhao' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'forn' }, { t: 'Lançado por', k: 'usu' }, { t: 'Obs.', k: 'obs' }],
-      linhas: ms.map((m) => ({ data: dataBR(m.data), tipo: rot[m.tipo] || m.tipo, prod: m.produtoNome, qtd: m.tipo === 'ajuste' ? Number(m.qtd) : Math.abs(Number(m.qtd || 0)), unid: m.unid, talhao: m.talhao, nf: m.nf, forn: m.fornecedor, usu: m.usuarioNome, obs: m.obs })),
+      linhas: ms.map((m) => ({ data: dataBR(m.data), tipo: rotuloMov(m) || rot[m.tipo], prod: m.produtoNome, qtd: m.tipo === 'ajuste' ? Number(m.qtd) : Math.abs(Number(m.qtd || 0)), unid: m.unid, talhao: m.talhao, nf: m.nf, forn: m.fornecedor, usu: m.usuarioNome, obs: m.obs })),
       resumo: { titulo: 'Resumo por produto no período', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Entradas', k: 'ent', num: 1 }, { t: 'Saídas', k: 'sai', num: 1 }, { t: 'Unid.', k: 'unid' }], linhas: Object.values(res).sort((a, b) => a.nome.localeCompare(b.nome)) } };
   }
   if (t === 'aplicacoes') {
@@ -505,7 +508,7 @@ function custoUnit(produtoId) {
 function faturas() {
   // agrupa por NF + vencimento (uma nota pode ter vários produtos)
   const g = {};
-  S.notas.forEach((n) => {
+  S.notas.filter((n) => n.tipo !== 'credito').forEach((n) => {
     const k = (n.nf || n.id) + '|' + (n.vencimento || '');
     const f = g[k] ||= { chave: k, nf: n.nf, fornecedor: n.fornecedor, data: n.data, vencimento: n.vencimento, total: 0, itens: [], ids: [], pago: true };
     f.total += n.valorLiquido || 0; f.itens.push(n.produtoNome); f.ids.push(n.id); if (!n.pago) f.pago = false;
@@ -539,6 +542,7 @@ function telaValores() {
     ${precosDiesel().length ? `<div class="card"><h3>⛽ Preço do diesel</h3>
       ${precosDiesel().slice().reverse().slice(0, 12).map((n) => `<div class="linha"><span>${dataBR(n.data)} · ${fmt(n.qtd, 0)} L<small>${esc(n.fornecedor || '')}${n.nf ? ' · NF ' + esc(n.nf) : ''}</small></span><b>${reais(n.valorLiquido / n.qtd)}/L</b></div>`).join('')}
       ${precoDieselTxt()}</div>` : ''}
+    ${resumoSafra()}
     <div class="card"><h3>💰 Valor dos produtos em estoque</h3>
       ${prods.filter((x) => (x.p.qtd || 0) > 0).sort((a, b) => (b.valor || 0) - (a.valor || 0)).map((x) => `<div class="linha" data-preco="${x.p.id}"><span>${esc(x.p.nome)}<small>${fmt(x.p.qtd, 2)} ${esc(x.p.unid)} × ${x.cu ? reais(x.cu) + '/' + esc(x.p.unid) : 'sem preço – toque para informar'}</small></span><b>${x.valor !== null ? reais(x.valor) : '–'}</b></div>`).join('') || '<p class="cinza-txt">Sem produtos com saldo.</p>'}
       ${semPreco.length ? `<small class="cinza-txt">${semPreco.length} produto(s) com saldo ainda sem preço. Toque no produto para informar o preço de referência.</small>` : ''}
@@ -551,6 +555,24 @@ function telaValores() {
     <div class="card"><h3>🧾 Notas lançadas</h3>
       ${fs.slice().reverse().map((f) => `<div class="linha"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${dataBR(f.data)} · ${esc(f.itens.join(', '))} · venc. ${dataBR(f.vencimento)}</small></span><span class="acoes"><b>${reais(f.total)}</b>${f.pago ? `<button class="mini" data-reabrir="${esc(f.chave)}">✔ pago</button>` : ''}${isAdmin() ? `<button class="x" data-excluir-nota="${esc(f.chave)}">✕</button>` : ''}</span></div>`).join('') || '<p class="cinza-txt">Nenhuma nota com valor.</p>'}
     </div>`;
+}
+function resumoSafra() {
+  const compras = S.notas.filter((n) => n.tipo !== 'diesel' && n.valorLiquido > 0).reduce((a, n) => a + n.valorLiquido, 0);
+  const abat = -S.notas.filter((n) => (n.tipo === 'devolucao' || n.tipo === 'credito') && n.valorLiquido < 0).reduce((a, n) => a + n.valorLiquido, 0);
+  const diesel = S.notas.filter((n) => n.tipo === 'diesel').reduce((a, n) => a + (n.valorLiquido || 0), 0);
+  const comNota = new Set(S.notas.map((n) => n.movimentoId).filter(Boolean));
+  const prej = S.movs.filter((m) => m.tipo === 'devolucao' && !comNota.has(m.id)).map((m) => { const cu = custoUnit(m.produtoId); return { m, est: cu ? cu * Number(m.qtd || 0) : null }; });
+  const totPrej = prej.reduce((a, x) => a + (x.est || 0), 0);
+  if (!compras && !abat && !diesel && !prej.length) return '';
+  const creditos = S.notas.filter((n) => n.tipo === 'credito');
+  return `<div class="card"><h3>📊 Custo da safra (insumos e diesel)</h3>
+    <div class="linha"><span>Compras de insumos (notas de entrada)</span><b>${reais(compras)}</b></div>
+    ${abat ? `<div class="linha"><span>(−) Devoluções e vendas abatidas</span><b>− ${reais(abat)}</b></div>` : ''}
+    ${diesel ? `<div class="linha"><span>Diesel</span><b>${reais(diesel)}</b></div>` : ''}
+    <div class="linha"><span><b>Custo líquido</b></span><b>${reais(compras - abat + diesel)}</b></div>
+    ${creditos.length ? `<details><summary class="cinza-txt">Abatimentos sem NF original (${creditos.length})</summary>${creditos.map((n) => `<div class="linha sub"><span>${esc(n.produtoNome)}<small>${dataBR(n.data)} · ${n.destino === 'terceiros' ? 'venda a terceiros' : 'devolução'}${n.fornecedor ? ' · ' + esc(n.fornecedor) : ''}</small></span><b>${reais(-n.valorLiquido)}</b></div>`).join('')}</details>` : ''}
+    ${prej.length ? `<details><summary class="cinza-txt">📉 Prejuízos – saídas sem valor (${prej.length}) · estimado ${reais(totPrej)}</summary>${prej.map((x) => `<div class="linha sub"><span>${esc(x.m.produtoNome)} · ${fmt(x.m.qtd, 2)} ${esc(x.m.unid)}<small>${dataBR(x.m.data)} · ${rotuloMov(x.m)}${x.m.fornecedor ? ' · ' + esc(x.m.fornecedor) : ''}${x.m.obs ? ' · ' + esc(x.m.obs) : ''}</small></span><b>${x.est !== null ? reais(x.est) : '–'}</b></div>`).join('')}<small class="cinza-txt">Valor estimado pelo custo médio das notas de entrada.</small></details>` : ''}
+  </div>`;
 }
 function marcarPago(chave, pago) {
   const f = faturas().find((x) => x.chave === chave); if (!f) return;
@@ -666,7 +688,7 @@ async function verFoto(fotoId, titulo = 'Foto') {
 
 function formMovimento(tipo, produtoId = '', pendente = null) {
   if (tipo === 'nota') tipo = 'entrada';
-  const titulos = { entrada: 'Entrada de produto', saida: 'Saída de produto', ajuste: 'Ajuste de estoque (contagem)', devolucao: 'Devolução ao fornecedor' };
+  const titulos = { entrada: 'Entrada de produto', saida: 'Saída de produto', ajuste: 'Ajuste de estoque (contagem)', devolucao: 'Devolução ou venda a terceiros' };
   const estado = { modo: pendente ? 'digitado' : 'digitado', foto: null };
   const alterna = tipo === 'ajuste' || pendente ? '' : `<div class="modo"><button type="button" data-modo="digitado" class="ativo">⌨️ Digitado</button><button type="button" data-modo="foto">📷 Por foto</button></div>
     <div class="dica-foto" hidden>Tire a foto da <b>${tipo === 'devolucao' ? 'nota fiscal de devolução' : 'nota fiscal'}</b>${tipo === 'saida' ? ', da <b>requisição</b> ou dos <b>produtos retirados</b>' : tipo === 'devolucao' ? '' : ' ou dos <b>produtos recebidos</b>'}. Se souber, preencha produto e quantidade e o estoque já é atualizado. Se não, salve só a foto e o responsável faz o lançamento depois.</div>
@@ -674,20 +696,24 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
   const corpo = `${alterna}
     ${pendente ? `<button type="button" class="btn mini-btn" data-verfoto>📷 Ver a foto enviada${pendente.nota ? ' · ' + esc(pendente.nota) : ''}</button>` : ''}
     <label>Produto<select name="produto">${optProdutos(produtoId)}</select></label>
+    ${tipo === 'entrada' && podeLancar() ? '<button type="button" class="btn mini-btn" data-cad-novo>➕ Produto não está na lista? Cadastrar</button>' : ''}
+    ${tipo === 'devolucao' ? '<small class="cinza-txt">Só produtos já cadastrados no estoque.</small>' : ''}
     <label>Data<input type="date" name="data" value="${pendente?.data || hoje()}" required></label>
     <label>${tipo === 'ajuste' ? 'Quantidade contada (saldo real)' : 'Quantidade'} <span id="und"></span><input name="qtd" inputmode="decimal"></label>
     ${tipo === 'entrada' ? `<label>Nota fiscal<input name="nf"></label><label>Fornecedor<input name="fornecedor"></label>
       <div class="dupla"><label>Lote<input name="lote"></label><label>Validade<input type="date" name="validade"></label></div>
       ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valores (só você e quem tem permissão vê)</b>
-        <div class="dupla"><label>Valor total da nota p/ este produto (R$)<input name="vbruto" inputmode="decimal" placeholder="bruto"></label><label>Valor líquido pago (R$)<input name="vliq" inputmode="decimal" placeholder="com desconto"></label></div>
+        <label>Preço por litro/kg na nota (R$)<input name="vunit" inputmode="decimal" placeholder="ex. 45,90"></label>
+        <div class="dupla"><label>ou valor total p/ este produto (R$)<input name="vbruto" inputmode="decimal" placeholder="bruto"></label><label>Valor líquido pago (R$)<input name="vliq" inputmode="decimal" placeholder="com desconto"></label></div>
         <label>Vencimento da fatura<input type="date" name="vencfat"></label></div>` : ''}` : ''}
-    ${tipo === 'devolucao' ? `<label>NF de devolução<input name="nf"></label><label>Fornecedor<input name="fornecedor" list="dlForn"></label>
+    ${tipo === 'devolucao' ? `<label>Destino<select name="destino"><option value="fornecedor">Devolução ao fornecedor</option><option value="terceiros">Venda / repasse a terceiros</option></select></label>
+      <label>Nº da nota (opcional)<input name="nf"></label><label>Fornecedor / comprador (opcional)<input name="fornecedor" list="dlForn"></label>
       <datalist id="dlForn">${[...new Set(S.movs.filter((m) => m.fornecedor).map((m) => m.fornecedor))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <label>NF original da compra (opcional)<input name="nforig" list="dlNfs"></label>
       <datalist id="dlNfs">${[...new Set(S.notas.filter((n) => n.nf && n.valorLiquido > 0).map((n) => n.nf))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
-      ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valor devolvido (só você e quem tem permissão vê)</b>
-        <label>Valor da devolução deste produto (R$)<input name="vdev" inputmode="decimal"></label>
-        <small class="cinza-txt">Se informar a NF original, o valor é descontado da fatura dela no "a pagar".</small></div>` : ''}` : ''}
+      ${podeVerValores() ? `<div class="bloco-valor"><b>💰 Valor recebido / abatido (opcional – só quem tem permissão vê)</b>
+        <label>Valor (R$)<input name="vdev" inputmode="decimal"></label>
+        <small class="cinza-txt">Com a NF original, abate da fatura dela no "a pagar". Sem NF original, abate do custo da safra. Sem valor, fica registrado em "Prejuízos" (aba Valores).</small></div>` : ''}` : ''}
     ${tipo === 'saida' ? `<label>Destino / talhão<input name="talhao" list="dlTalhoes"></label><datalist id="dlTalhoes">${S.talhoes.map((t) => `<option value="${esc(t.nome)}">`).join('')}</datalist>` : ''}
     <label>Observação<input name="obs" value="${esc(pendente?.nota || '')}"></label>
     <button class="btn primario largo" id="btSalvar">Salvar</button>`;
@@ -705,6 +731,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     }
     if (!p) { toast('Escolha o produto', 'erro'); return false; }
     if (isNaN(q) || q < 0) { toast('Quantidade inválida', 'erro'); return false; }
+    if (tipo === 'entrada' && (!f.get('lote') || !f.get('validade')) && !confirm('Lote e/ou validade não preenchidos. Esses dados ficam na nota ou no rótulo do galão.\n\nToque em CANCELAR para preencher, ou OK para salvar sem eles.')) return false;
     let delta = tipo === 'entrada' ? q : (tipo === 'saida' || tipo === 'devolucao') ? -q : q - (p.qtd || 0);
     if ((tipo === 'saida' || tipo === 'devolucao') && q > (p.qtd || 0) && !confirm(`O saldo de ${p.nome} é ${fmt(p.qtd, 2)} ${p.unid}. Lançar ${tipo === 'devolucao' ? 'a devolução' : 'a saída'} mesmo assim?`)) return false;
     const b = writeBatch(db);
@@ -712,28 +739,28 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     if (estado.foto) fotoId = salvarFoto(b, estado.foto, { tipo, produtoNome: p.nome });
     const mref = doc(collection(db, 'movimentos'));
     b.set(mref, { tipo, produtoId: p.id, produtoNome: p.nome, unid: p.unid, qtd: tipo === 'ajuste' ? delta : q, data: f.get('data'), fotoId,
-      nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', talhao: f.get('talhao') || '', obs: f.get('obs') || '', ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '' } : {}), ...quem(), criadoEm: serverTimestamp() });
+      nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', talhao: f.get('talhao') || '', obs: f.get('obs') || '', ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '', destino: f.get('destino') || 'fornecedor' } : {}), ...quem(), criadoEm: serverTimestamp() });
     b.update(doc(db, 'produtos', p.id), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
     if (tipo === 'entrada' && (f.get('lote') || f.get('validade'))) {
       b.set(doc(collection(db, 'lotes')), { produtoId: p.id, produto: p.nome, lote: f.get('lote') || '', validade: f.get('validade') || '', qtd: q, unid: p.unid, obs: f.get('nf') ? 'NF ' + f.get('nf') : '', ...quem(), criadoEm: serverTimestamp() });
     }
-    if (tipo === 'entrada' && podeVerValores() && (f.get('vliq') || f.get('vbruto'))) {
-      const vb = num(f.get('vbruto')); const vl = num(f.get('vliq'));
+    if (tipo === 'entrada' && podeVerValores() && (f.get('vliq') || f.get('vbruto') || f.get('vunit'))) {
+      const vu = num(f.get('vunit'));
+      const vb = !isNaN(num(f.get('vbruto'))) ? num(f.get('vbruto')) : (vu > 0 ? Math.round(vu * q * 100) / 100 : NaN); const vl = num(f.get('vliq'));
       const liq = !isNaN(vl) ? vl : vb;
       b.set(doc(collection(db, 'notas')), { data: f.get('data'), nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', produtoId: p.id, produtoNome: p.nome, qtd: q, unid: p.unid,
         valorBruto: !isNaN(vb) ? vb : liq, valorLiquido: liq, valorUnit: q ? liq / q : null, vencimento: f.get('vencfat') || '', pago: false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
     }
     if (tipo === 'devolucao' && podeVerValores() && f.get('vdev')) {
       const vd = num(f.get('vdev'));
-      if (!isNaN(vd) && vd > 0) {
-        // nota negativa: entra na mesma fatura da NF original (mesmo nº e vencimento) e abate o "a pagar"
-        notaDevolucao(b, { p, q, vd, nfDev: f.get('nf') || '', nfOrig: f.get('nforig') || '', fornecedor: f.get('fornecedor') || '', data: f.get('data'), movId: mref.id });
-      }
+      if (!isNaN(vd) && vd > 0) notaDevolucao(b, { p, q, vd, nfDev: f.get('nf') || '', nfOrig: f.get('nforig') || '', fornecedor: f.get('fornecedor') || '', data: f.get('data'), movId: mref.id, destino: f.get('destino') });
     }
     if (pendente) b.delete(doc(db, 'pendentes', pendente.id));
-    gravar(b, tipo === 'ajuste' ? `Estoque ajustado para ${fmt(q, 2)} ${p.unid}` : tipo === 'devolucao' ? 'Devolução lançada – estoque atualizado' : 'Lançamento salvo');
+    gravar(b, tipo === 'ajuste' ? `Estoque ajustado para ${fmt(q, 2)} ${p.unid}` : tipo === 'devolucao' ? 'Devolução/venda lançada – estoque atualizado' : 'Lançamento salvo');
   });
   const sel = form.querySelector('[name=produto]');
+  const cn = form.querySelector('[data-cad-novo]');
+  if (cn) cn.onclick = () => formProduto(null, { semQtd: true, titulo: 'Cadastrar produto novo', depois: (id) => { sel.innerHTML = optProdutos(id); sel.value = id; sel.onchange?.(); } });
   const und = () => { const p = prodPorId(sel.value); form.querySelector('#und').textContent = p ? `(${p.unid})` : ''; };
   sel.onchange = und; und();
   ligarFoto(form, estado);
@@ -755,13 +782,15 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
 
 function detalheMov(id) {
   const mv = S.movs.find((x) => x.id === id); if (!mv) return;
-  const rot = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', aplicacao: 'Baixa por aplicação', devolucao: 'Devolução ao fornecedor' }[mv.tipo];
+  const rot = mv.tipo === 'aplicacao' ? 'Baixa por aplicação' : mv.tipo === 'devolucao' && mv.destino !== 'terceiros' ? 'Devolução ao fornecedor' : rotuloMov(mv);
   const { m } = modal(rot, `
     <dl><dt>Produto</dt><dd>${esc(mv.produtoNome)}</dd><dt>Quantidade</dt><dd>${fmt(Math.abs(mv.qtd), 3)} ${esc(mv.unid)}</dd><dt>Data</dt><dd>${dataBR(mv.data)}</dd>
     ${mv.nf ? `<dt>Nota fiscal</dt><dd>${esc(mv.nf)}</dd>` : ''}${mv.fornecedor ? `<dt>Fornecedor</dt><dd>${esc(mv.fornecedor)}</dd>` : ''}${mv.talhao ? `<dt>Talhão</dt><dd>${esc(mv.talhao)}</dd>` : ''}
     ${mv.obs ? `<dt>Obs.</dt><dd>${esc(mv.obs)}</dd>` : ''}<dt>Lançado por</dt><dd>${esc(mv.usuarioNome || '')}</dd></dl>
     ${mv.fotoId ? '<button type="button" class="btn largo" data-vf>📷 Ver foto</button>' : ''}
-    ${isAdmin() && mv.tipo !== 'aplicacao' ? '<button type="button" class="btn largo perigo-btn" data-ex>Excluir e corrigir o estoque</button>' : ''}`, () => {});
+    ${isAdmin() && mv.tipo !== 'aplicacao' ? '<button type="button" class="btn largo perigo-btn" data-ex>Excluir e corrigir o estoque</button>' : ''}
+    ${!isAdmin() && podeLancar() && mv.tipo !== 'aplicacao' ? (S.solic.some((x) => x.alvoId === id) ? '<p class="cinza-txt">Exclusão solicitada – aguardando o administrador.</p>' : '<button type="button" class="btn largo" data-pedir>Pedir exclusão ao administrador</button>') : ''}`, () => {});
+  const pd = m.querySelector('[data-pedir]'); if (pd) pd.onclick = () => { m.remove(); document.body.classList.remove('travado'); pedirExclusao('movimento', id); };
   const vf = m.querySelector('[data-vf]'); if (vf) vf.onclick = () => verFoto(mv.fotoId, mv.produtoNome);
   const ex = m.querySelector('[data-ex]'); if (ex) ex.onclick = () => { m.remove(); document.body.classList.remove('travado'); excluirMov(id); };
 }
@@ -774,7 +803,8 @@ function formAplicacao(pre = null) {
   const corpo = `
     ${pre ? `${pre.comp?.fotoId || pre.comp?.foto ? '<button type="button" class="btn mini-btn" data-ver-foto-ap>📷 Ver a foto</button>' : ''}
       ${pre.lido ? '<p class="aviso-ia">🤖 Dados lidos da foto. <b>Confira tudo antes de salvar.</b></p>' : ''}
-      ${naoAchou.length ? `<p class="aviso-ia">Não identifiquei no cadastro: <b>${naoAchou.map(esc).join(', ')}</b>. Escolha o produto nas linhas vazias.</p>` : ''}` : '<button type="button" class="btn largo" data-ler-caderno>🤖 Preencher pela foto do caderno</button>'}
+      ${naoAchou.length ? `<p class="aviso-ia">Não identifiquei no cadastro: <b>${naoAchou.map(esc).join(', ')}</b>. Escolha o produto nas linhas vazias.</p>` : ''}
+      ${pre.operacaoId && !pre.lido ? '<label class="btn largo">🤖 Ler a página do caderno (foto)<input type="file" accept="image/*" data-ler-cad-op hidden></label>' : ''}` : '<button type="button" class="btn largo" data-ler-caderno>🤖 Preencher pela foto do caderno</button>'}
     <div class="dupla"><label>Data<input type="date" name="data" value="${hoje()}" required></label>
     <label>Área (ha)<input name="area" inputmode="decimal" required></label></div>
     <label>Talhão<select name="talhao" required><option value="">Selecione...</option>${S.talhoes.map((t) => `<option value="${esc(t.nome)}" data-area="${t.area}">${esc(t.nome)} (${fmt(t.area, 1)} ha)</option>`).join('')}${talhaoLido ? `<option value="${esc(talhaoLido)}">${esc(talhaoLido)} (lido da foto)</option>` : ''}<option value="Outro">Outro</option></select></label>
@@ -837,6 +867,14 @@ function formAplicacao(pre = null) {
   }
   const lc = form.querySelector('[data-ler-caderno]');
   if (lc) lc.onclick = () => { fechar(); leitorFoto('caderno'); };
+  const lco = form.querySelector('[data-ler-cad-op]');
+  if (lco) lco.onchange = async () => {
+    const f = lco.files[0]; if (!f) return;
+    if (!S.online) return toast('Sem internet para ler a foto', 'erro');
+    const peq = await comprimirFoto(f); const grande = await fotoParaLeitura(f).catch(() => peq);
+    const o = S.oper.find((x) => x.id === pre.operacaoId) || {};
+    fechar(); executarLeitura('caderno', grande, peq, { operacao: { ...o, id: pre.operacaoId } });
+  };
 }
 
 // ---------------- Utilidades da leitura e das operações ----------------
@@ -848,13 +886,13 @@ const horasEntre = (a, b) => (new Date(b) - new Date(a)) / 3600000;
 const duracaoTxt = (a, b) => { const h = horasEntre(a, b); if (!(h >= 0)) return ''; const hh = Math.floor(h); const mm = Math.round((h - hh) * 60); return hh >= 24 ? `${Math.floor(hh / 24)}d ${hh % 24}h${String(mm).padStart(2, '0')}` : `${hh}h${String(mm).padStart(2, '0')}`; };
 const HA_POR_HORA = 12; // rendimento de referência do pulverizador (ha por hora, já contando reabastecimentos)
 
-function notaDevolucao(b, { p, q, vd, nfDev, nfOrig, fornecedor, data, movId }) {
-  // nota negativa: entra na mesma fatura da NF original (mesmo nº e vencimento) e abate o "a pagar"
+function notaDevolucao(b, { p, q, vd, nfDev, nfOrig, fornecedor, data, movId, destino }) {
+  // com NF original: nota negativa na mesma fatura (abate o "a pagar"); sem NF original: crédito que abate o custo da safra
   const nfo = (nfOrig || '').trim();
   const orig = nfo ? S.notas.find((n) => n.nf === nfo && n.valorLiquido > 0) : null;
-  b.set(doc(collection(db, 'notas')), { tipo: 'devolucao', data, nf: orig ? orig.nf : nfDev, nfDevolucao: nfDev, fornecedor: fornecedor || orig?.fornecedor || '',
+  b.set(doc(collection(db, 'notas')), { tipo: orig ? 'devolucao' : 'credito', destino: destino || 'fornecedor', data, nf: orig ? orig.nf : nfDev, nfDevolucao: nfDev, fornecedor: fornecedor || orig?.fornecedor || '',
     produtoId: p.id, produtoNome: p.nome + ' (devolução)', qtd: -q, unid: p.unid, valorBruto: -vd, valorLiquido: -vd, valorUnit: q ? vd / q : null,
-    vencimento: orig ? orig.vencimento || '' : '', pago: orig ? !!orig.pago : false, movimentoId: movId, ...quem(), criadoEm: serverTimestamp() });
+    vencimento: orig ? orig.vencimento || '' : '', pago: orig ? !!orig.pago : true, movimentoId: movId, ...quem(), criadoEm: serverTimestamp() });
 }
 function apagarPendente(id) { const b = writeBatch(db); b.delete(doc(db, 'pendentes', id)); b.commit().catch(() => {}); }
 
@@ -864,7 +902,7 @@ const ctxLeitura = () => ({ segmentos: SEGMENTOS, produtos: S.produtos.map((p) =
 function leitorFoto(tipoIni = 'nota') {
   const estado = { foto: null, arquivo: null, tipo: tipoIni };
   const { form, fechar } = modal('🤖 Lançar por foto', `
-    <div class="modo"><button type="button" data-tl="nota" class="${tipoIni === 'nota' ? 'ativo' : ''}">🧾 Nota fiscal</button><button type="button" data-tl="caderno" class="${tipoIni === 'caderno' ? 'ativo' : ''}">🚜 Caderno de aplicação</button>${isAdmin() ? `<button type="button" data-tl="produto" class="${tipoIni === 'produto' ? 'ativo' : ''}">📦 Produto novo</button>` : ''}</div>
+    <div class="modo"><button type="button" data-tl="nota" class="${tipoIni === 'nota' ? 'ativo' : ''}">🧾 Nota fiscal</button><button type="button" data-tl="caderno" class="${tipoIni === 'caderno' ? 'ativo' : ''}">🚜 Caderno de aplicação</button>${podeLancar() ? `<button type="button" data-tl="produto" class="${tipoIni === 'produto' ? 'ativo' : ''}">📦 Produto novo</button>` : ''}</div>
     <p class="cinza-txt" id="dicaLeitor"></p>
     ${blocoFoto()}
     <button type="button" class="btn primario largo" data-ler>🤖 Ler a foto e conferir</button>
@@ -904,16 +942,19 @@ async function executarLeitura(tipo, fotoGrande, fotoPequena, extra) {
     if (tipo === 'caderno') revisarAplicacoes(r.aplicacoes || [], fotoPequena, extra);
     else if (tipo === 'produto') revisarProdutos(r.produtos || [], extra);
     else revisarNota(r, fotoPequena, extra);
-  } catch (e) { console.error(e); m.remove(); avisoErroLeitura(e); }
+  } catch (e) { console.error(e); m.remove(); avisoErroLeitura(e, tipo); }
 }
 
-function avisoErroLeitura(e) {
+function avisoErroLeitura(e, tipo = 'nota') {
   const m = document.createElement('div'); m.className = 'modal';
   m.innerHTML = `<div class="sheet"><div class="sheet-cab"><h3>⚠️ Não foi possível ler</h3><button class="x">✕</button></div>
     <p>${esc(mensagemErro(e))}</p><p class="cinza-txt">Você pode lançar digitado ou usar "Só enviar a foto". Se o erro continuar, tire um print desta tela e mande para a AgroSatur.</p>
     <details><summary class="cinza-txt">Detalhe técnico</summary><small style="word-break:break-all">${esc(String(e?.message || e).slice(0, 600))}</small></details>
-    <button class="btn primario largo">OK</button></div>`;
-  document.body.appendChild(m); m.querySelectorAll('.x, .btn').forEach((b) => b.onclick = () => m.remove());
+    ${podeLancar() ? `<button class="btn largo" data-digitar>✍️ Lançar digitado agora</button>` : ''}
+    <button class="btn primario largo" data-ok>OK</button></div>`;
+  document.body.appendChild(m); m.querySelectorAll('.x, [data-ok]').forEach((b) => b.onclick = () => m.remove());
+  const dg = m.querySelector('[data-digitar]');
+  if (dg) dg.onclick = () => { m.remove(); if (tipo === 'caderno') formAplicacao(); else if (tipo === 'produto') formProduto(); else formMovimento('entrada'); };
 }
 async function lerPendente(p) {
   if (!S.online) return toast('Sem internet para ler a foto', 'erro');
@@ -933,7 +974,7 @@ function revisarNota(r, foto, extra) {
   const linha = (it, i) => `<div class="item-lido">
       <div class="item-lido-cab"><label class="chk"><input type="checkbox" name="ok${i}" checked> Lançar</label><small>Na nota: <b>${esc(it.descricao || '?')}</b>${it.quantidade ? ` · ${fmt(Number(it.quantidade), 2)} ${esc(it.unidadeNota || '')}` : ''}</small></div>
       <select name="p${i}">${optProdutos(prodPorId(it.produtoId) ? it.produtoId : '')}</select>
-      ${prodPorId(it.produtoId) ? '' : `<small class="alerta-txt">Produto não identificado no cadastro – escolha acima, cadastre ou desmarque.</small>${isAdmin() ? `<button type="button" class="btn mini-btn" data-cad-item="${i}">➕ Cadastrar este produto</button>` : ''}`}
+      ${prodPorId(it.produtoId) ? '' : `<small class="alerta-txt">Produto não identificado no cadastro – escolha acima${podeLancar() ? ', cadastre (só na entrada)' : ''} ou desmarque.</small>${podeLancar() ? `<button type="button" class="btn mini-btn so-entrada" data-cad-item="${i}">➕ Cadastrar este produto</button>` : ''}`}
       <div class="dupla"><label>Quantidade (unid. do estoque)<input name="q${i}" inputmode="decimal" value="${numBR(it.quantidade)}"></label>${fin ? `<label>Valor do item (R$)<input name="v${i}" inputmode="decimal" value="${numBR(it.valorTotal)}"></label>` : ''}</div>
       <div class="dupla so-entrada"><label>Lote<input name="l${i}" value="${esc(it.lote || '')}"></label><label>Validade<input type="date" name="val${i}" value="${dataOk(it.validade)}"></label></div></div>`;
   const { form, fechar } = modal('🤖 Conferir nota lida', `
@@ -957,18 +998,19 @@ function revisarNota(r, foto, extra) {
       sel.push({ p, q, v: num(f.get('v' + i)), lote: f.get('l' + i) || '', val: f.get('val' + i) || '' });
     }
     if (!sel.length) { toast('Nenhum produto marcado para lançar', 'erro'); return false; }
+    if (tipo === 'entrada') { const sem = sel.filter((x) => !x.lote || !x.val); if (sem.length && !confirm('Sem lote e/ou validade: ' + sem.map((x) => x.p.nome).join(', ') + '.\nNão apareceu na nota? Confira no rótulo do galão.\n\nCANCELAR para preencher, OK para salvar sem eles.')) return false; }
     if (tipo === 'devolucao') { const falta = sel.filter((x) => x.q > (x.p.qtd || 0)); if (falta.length && !confirm('Saldo menor que a devolução para: ' + falta.map((x) => x.p.nome).join(', ') + '. Lançar mesmo assim?')) return false; }
     const b = writeBatch(db);
     const fotoId = extra.fotoId || (foto ? salvarFoto(b, foto, { tipo, nf }) : '');
     sel.forEach((it) => {
       const mref = doc(collection(db, 'movimentos'));
       b.set(mref, { tipo, produtoId: it.p.id, produtoNome: it.p.nome, unid: it.p.unid, qtd: it.q, data, fotoId, nf, fornecedor: forn, talhao: '', obs: 'Lido da foto e conferido',
-        ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '' } : {}), ...quem(), criadoEm: serverTimestamp() });
+        ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '', destino: 'fornecedor' } : {}), ...quem(), criadoEm: serverTimestamp() });
       b.update(doc(db, 'produtos', it.p.id), { qtd: increment(tipo === 'entrada' ? it.q : -it.q), atualizadoEm: serverTimestamp() });
       if (tipo === 'entrada' && (it.lote || it.val)) b.set(doc(collection(db, 'lotes')), { produtoId: it.p.id, produto: it.p.nome, lote: it.lote, validade: it.val, qtd: it.q, unid: it.p.unid, obs: nf ? 'NF ' + nf : '', ...quem(), criadoEm: serverTimestamp() });
       if (fin && it.v > 0) {
         if (tipo === 'entrada') b.set(doc(collection(db, 'notas')), { data, nf, fornecedor: forn, produtoId: it.p.id, produtoNome: it.p.nome, qtd: it.q, unid: it.p.unid, valorBruto: it.v, valorLiquido: it.v, valorUnit: it.v / it.q, vencimento: f.get('vencfat') || '', pago: false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
-        else notaDevolucao(b, { p: it.p, q: it.q, vd: it.v, nfDev: nf, nfOrig: f.get('nforig') || '', fornecedor: forn, data, movId: mref.id });
+        else notaDevolucao(b, { p: it.p, q: it.q, vd: it.v, nfDev: nf, nfOrig: f.get('nforig') || '', fornecedor: forn, data, movId: mref.id, destino: 'fornecedor' });
       }
     });
     if (extra.pendenteId) b.delete(doc(db, 'pendentes', extra.pendenteId));
@@ -990,6 +1032,16 @@ function revisarAplicacoes(lista, foto, extra) {
   if (!lista.length) { toast('Não encontrei aplicações na foto. Tente outra foto ou lance digitado.', 'erro'); return; }
   const comp = { fotoId: extra.fotoId || '', foto: extra.fotoId ? null : foto };
   const acha = (nome) => { const t = S.talhoes.find((x) => x.nome.toLowerCase() === String(nome || '').toLowerCase().trim()); return t ? t.nome : (nome || ''); };
+  if (extra.operacao) {
+    // leitura do caderno ligada a um início/fim no talhão: usa talhão, área e horários da operação e os produtos lidos
+    const o = extra.operacao;
+    const a = lista.find((x) => acha(x.talhao) === o.talhao) || lista[0];
+    const obs = [`Início ${dataHoraBR(o.inicio)}`, o.fim ? `fim ${dataHoraBR(o.fim)} (${duracaoTxt(o.inicio, o.fim)})` : '', o.justificativa ? 'motivo: ' + o.justificativa : '', a.obs, o.obsInicio].filter(Boolean).join(' · ');
+    formAplicacao({ lido: true, comp, titulo: 'Produtos aplicados – ' + o.talhao + ' (lido do caderno)', operacaoId: o.id, data: o.inicio.slice(0, 10), talhao: o.talhao, area: Number(o.area) || Number(a.area) || 0,
+      vazao: Number(a.vazao) || 0, maquina: o.maquina, operador: o.operador || a.operador || '', obs,
+      itens: (a.itens || []).map((x) => ({ produtoId: x.produtoId, dose: Number(x.dose) || 0, descricao: x.descricao })) });
+    return;
+  }
   const abrir = (i) => {
     if (i >= lista.length) { if (extra.pendenteId) apagarPendente(extra.pendenteId); return; }
     const a = lista[i];
@@ -1022,6 +1074,19 @@ function listaOperacoes() {
       ${isAdmin() ? `<button class="x" data-excluir-op="${o.id}">✕</button>` : ''}</span></div>`).join('')}
   </div>`;
 }
+function blocoFotoCaderno() {
+  return `<div class="foto-box cad-box"><b>📖 Página do caderno de aplicação (opcional)</b><div class="foto-btns">
+      <label class="btn">📷 Foto do caderno<input type="file" accept="image/*" capture="environment" data-foto-cad hidden></label>
+      <label class="btn">🖼️ Galeria<input type="file" accept="image/*" data-foto-cad hidden></label></div>
+    <img class="foto-prev-cad foto-prev" hidden alt=""></div>`;
+}
+function ligarFotoCaderno(form, estado) {
+  form.querySelectorAll('[data-foto-cad]').forEach((inp) => inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try { estado.arqCad = f; estado.fotoCad = await comprimirFoto(f); const im = form.querySelector('.foto-prev-cad'); im.src = estado.fotoCad; im.hidden = false; }
+    catch { toast('Não foi possível ler a foto', 'erro'); }
+  });
+}
 function blocoFotoCamera() {
   return `<div class="foto-box"><div class="foto-btns"><label class="btn primario">📷 Tirar foto agora<input type="file" accept="image/*" capture="environment" data-foto hidden></label></div>
     <img class="foto-prev" hidden alt=""><p class="hora-foto" hidden></p></div>`;
@@ -1044,6 +1109,7 @@ function iniciarOperacao() {
     <label>Operador<input name="operador" value="${esc(S.nomeUsuario || '')}"></label>
     <label>Observação (opcional)<input name="obs" placeholder="Ex.: fungicida, vento fraco"></label>
     ${blocoFotoCamera()}
+    ${blocoFotoCaderno()}
     <button class="btn primario largo">Registrar início</button>`, (f) => {
     if (!f.get('talhao')) { toast('Escolha o talhão', 'erro'); return false; }
     if (!estado.foto) { toast('Tire a foto de início', 'erro'); return false; }
@@ -1051,12 +1117,14 @@ function iniciarOperacao() {
     if (S.oper.some((o) => !o.fim && o.talhao === f.get('talhao')) && !confirm('Já existe uma aplicação em andamento neste talhão. Iniciar outra mesmo assim?')) return false;
     const b = writeBatch(db);
     const fotoInicioId = salvarFoto(b, estado.foto, { tipo: 'operacao-inicio', talhao: f.get('talhao') });
-    b.set(doc(collection(db, 'operacoes')), { talhao: f.get('talhao'), area: area > 0 ? area : 0, maquina: f.get('maquina') || '', operador: f.get('operador') || '', obsInicio: f.get('obs') || '',
+    const fotoCadernoId = estado.fotoCad ? salvarFoto(b, estado.fotoCad, { tipo: 'caderno', talhao: f.get('talhao') }) : '';
+    b.set(doc(collection(db, 'operacoes')), { fotoCadernoId, talhao: f.get('talhao'), area: area > 0 ? area : 0, maquina: f.get('maquina') || '', operador: f.get('operador') || '', obsInicio: f.get('obs') || '',
       inicio: estado.hora, inicioServidor: serverTimestamp(), fotoInicioId, fim: '', ...quem(), criadoEm: serverTimestamp() });
     gravar(b, `Início registrado às ${estado.hora.slice(11, 16)}`);
   });
   form.talhao.onchange = () => { const o = form.talhao.selectedOptions[0]; if (o?.dataset.area) form.area.value = numBR(o.dataset.area); };
   ligarFotoHora(form, estado);
+  ligarFotoCaderno(form, estado);
 }
 function finalizarOperacao(id) {
   const o = S.oper.find((x) => x.id === id); if (!o) return;
@@ -1069,6 +1137,7 @@ function finalizarOperacao(id) {
     <div class="alerta-demora" hidden><p class="aviso-ia">⚠️ <b>A aplicação demorou mais que o normal</b> para esta área (<span id="durTxt"></span>). Explique o motivo:</p>
       <label>Por que demorou?<textarea name="justificativa" rows="2" placeholder="Ex.: choveu durante a aplicação e terminei no dia seguinte"></textarea></label></div>
     <label>Observação (opcional)<input name="obs"></label>
+    ${blocoFotoCaderno()}
     <button class="btn primario largo">Registrar fim</button>`, (f) => {
     if (!estado.foto) { toast('Tire a foto de fim', 'erro'); return false; }
     const h = horasEntre(o.inicio, estado.hora);
@@ -1077,10 +1146,22 @@ function finalizarOperacao(id) {
     if (alerta && just.length < 5) { toast('Explique o motivo da demora', 'erro'); return false; }
     const b = writeBatch(db);
     const fotoFimId = salvarFoto(b, estado.foto, { tipo: 'operacao-fim', talhao: o.talhao });
-    b.update(doc(db, 'operacoes', id), { fim: estado.hora, fimServidor: serverTimestamp(), fotoFimId, horas: Math.round(h * 100) / 100, alerta, justificativa: just, obsFim: f.get('obs') || '', finalizadoPor: S.nomeUsuario || '' });
+    const fotoCadFim = estado.fotoCad ? salvarFoto(b, estado.fotoCad, { tipo: 'caderno', talhao: o.talhao }) : '';
+    b.update(doc(db, 'operacoes', id), { ...(fotoCadFim ? { fotoCadernoId: fotoCadFim } : {}), fim: estado.hora, fimServidor: serverTimestamp(), fotoFimId, horas: Math.round(h * 100) / 100, alerta, justificativa: just, obsFim: f.get('obs') || '', finalizadoPor: S.nomeUsuario || '' });
     gravar(b, `Fim registrado – ${duracaoTxt(o.inicio, estado.hora)}`);
-    if (podeLancar()) setTimeout(() => { if (confirm('Lançar agora os produtos aplicados neste talhão (baixa no estoque)?')) lancarDaOperacao(id, { fim: estado.hora, justificativa: just }); }, 500);
+    const novo = { fim: estado.hora, justificativa: just };
+    if (podeLancar()) setTimeout(async () => {
+      if (estado.arqCad && S.online) {
+        if (!confirm('Ler a página do caderno e lançar os produtos aplicados neste talhão?')) return;
+        const grande = await fotoParaLeitura(estado.arqCad).catch(() => estado.fotoCad);
+        executarLeitura('caderno', grande, estado.fotoCad, { fotoId: fotoCadFim, operacao: { ...o, ...novo, id } });
+      } else if (o.fotoCadernoId && S.online) {
+        if (!confirm('Ler a foto do caderno tirada no início e lançar os produtos aplicados?')) return;
+        lerCadernoOperacao({ ...o, ...novo, id });
+      } else if (confirm('Lançar agora os produtos aplicados neste talhão (baixa no estoque)?')) lancarDaOperacao(id, novo);
+    }, 500);
   });
+  ligarFotoCaderno(form, estado);
   ligarFotoHora(form, estado, () => {
     const h = horasEntre(o.inicio, estado.hora);
     const alerta = h > esperado || estado.hora.slice(0, 10) !== o.inicio.slice(0, 10);
@@ -1088,11 +1169,17 @@ function finalizarOperacao(id) {
     form.querySelector('#durTxt').textContent = duracaoTxt(o.inicio, estado.hora) + (estado.hora.slice(0, 10) !== o.inicio.slice(0, 10) ? ', terminou em outro dia' : '');
   });
 }
+async function lerCadernoOperacao(o) {
+  try { const d = await getDoc(doc(db, 'fotos', o.fotoCadernoId)); if (!d.exists()) return lancarDaOperacao(o.id);
+    const img = d.data().img; executarLeitura('caderno', img, img, { fotoId: o.fotoCadernoId, operacao: o }); }
+  catch (e) { avisoErroLeitura(e, 'caderno'); }
+}
 function lancarDaOperacao(id, novo = {}) {
   const o0 = S.oper.find((x) => x.id === id); if (!o0) return;
   const o = { ...o0, ...novo };
+  if (o.fotoCadernoId && S.online && !novo.manual && confirm('Há foto do caderno nesta aplicação. Ler a foto para preencher os produtos?\n(CANCELAR = digitar)')) return lerCadernoOperacao({ ...o, id });
   const obs = [`Início ${dataHoraBR(o.inicio)}`, o.fim ? `fim ${dataHoraBR(o.fim)} (${duracaoTxt(o.inicio, o.fim)})` : '', o.justificativa ? 'motivo: ' + o.justificativa : '', o.obsInicio].filter(Boolean).join(' · ');
-  formAplicacao({ titulo: 'Produtos aplicados – ' + o.talhao, operacaoId: id, data: o.inicio.slice(0, 10), talhao: o.talhao, area: Number(o.area) || 0, maquina: o.maquina, operador: o.operador, obs, itens: [] });
+  formAplicacao({ titulo: 'Produtos aplicados – ' + o.talhao, operacaoId: id, data: o.inicio.slice(0, 10), talhao: o.talhao, area: Number(o.area) || 0, maquina: o.maquina, operador: o.operador, obs, itens: [], comp: o.fotoCadernoId ? { fotoId: o.fotoCadernoId } : undefined });
 }
 function excluirOperacao(id) {
   const o = S.oper.find((x) => x.id === id); if (!o || !isAdmin() || !confirm(`Excluir o registro de início/fim do ${o.talhao}? (o estoque não muda)`)) return;
@@ -1232,10 +1319,10 @@ function detalheProduto(id) {
 }
 
 // ---------------- Exclusões (admin) com estorno ----------------
-async function excluirMov(id) {
+async function excluirMov(id, ok = false) {
   const mv = S.movs.find((x) => x.id === id); if (!mv || !isAdmin()) return;
   if (mv.tipo === 'aplicacao') return toast('Esta baixa veio de uma aplicação. Exclua a aplicação na aba Aplicações.', 'erro');
-  if (!confirm(`Excluir este lançamento de ${mv.produtoNome} e corrigir o estoque?`)) return;
+  if (!ok && !confirm(`Excluir este lançamento de ${mv.produtoNome} e corrigir o estoque?`)) return;
   const delta = mv.tipo === 'entrada' ? -mv.qtd : (mv.tipo === 'saida' || mv.tipo === 'devolucao') ? mv.qtd : -mv.qtd;
   const b = writeBatch(db);
   b.delete(doc(db, 'movimentos', id));
@@ -1243,10 +1330,36 @@ async function excluirMov(id) {
   if (prodPorId(mv.produtoId)) b.update(doc(db, 'produtos', mv.produtoId), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
   gravar(b, 'Lançamento excluído e estoque corrigido');
 }
-async function excluirAplic(id) {
+function descreverAlvo(tipo, id) {
+  if (tipo === 'aplicacao') { const a = S.aplic.find((x) => x.id === id); return a ? `Aplicação ${dataBR(a.data)} · ${a.talhao} · ${(a.itens || []).map((i) => i.produtoNome).join(', ')}` : 'Aplicação'; }
+  const m = S.movs.find((x) => x.id === id); return m ? `${rotuloMov(m)} ${dataBR(m.data)} · ${m.produtoNome} · ${fmt(m.qtd, 2)} ${m.unid}` : 'Lançamento';
+}
+function pedirExclusao(tipo, id) {
+  const motivo = prompt('Por que este lançamento deve ser excluído? (o administrador vai avaliar)');
+  if (motivo === null) return;
+  if (motivo.trim().length < 3) return toast('Explique o motivo', 'erro');
+  const b = writeBatch(db);
+  b.set(doc(collection(db, 'solicitacoes')), { tipo, alvoId: id, descricao: descreverAlvo(tipo, id), motivo: motivo.trim(), ...quem(), criadoEm: serverTimestamp() });
+  gravar(b, 'Pedido de exclusão enviado ao administrador');
+}
+function cardSolicitacoes() {
+  if (!isAdmin() || !S.solic.length) return '';
+  return `<div class="card destaque"><h3>🗑️ Pedidos de exclusão (${S.solic.length})</h3>
+    ${S.solic.map((x) => `<div class="linha"><span>${esc(x.descricao || '')}<small>Pedido por ${esc(x.usuarioNome || '')} · motivo: ${esc(x.motivo || '')}</small></span>
+      <span class="acoes"><button class="mini perigo" data-aprovar-exc="${x.id}">aprovar</button><button class="mini" data-recusar-exc="${x.id}">recusar</button></span></div>`).join('')}</div>`;
+}
+async function aprovarExclusao(sid) {
+  const x = S.solic.find((y) => y.id === sid); if (!x) return;
+  const existe = x.tipo === 'aplicacao' ? S.aplic.some((a) => a.id === x.alvoId) : S.movs.some((m) => m.id === x.alvoId);
+  if (existe && !confirm(`Aprovar e excluir?\n\n${x.descricao}\n\nO estoque é corrigido automaticamente.`)) return;
+  if (existe) { if (x.tipo === 'aplicacao') await excluirAplic(x.alvoId, true); else await excluirMov(x.alvoId, true); }
+  const b = writeBatch(db); b.delete(doc(db, 'solicitacoes', sid)); b.commit().catch(() => {});
+}
+function recusarExclusao(sid) { if (!confirm('Recusar este pedido de exclusão?')) return; const b = writeBatch(db); b.delete(doc(db, 'solicitacoes', sid)); gravar(b, 'Pedido recusado'); }
+async function excluirAplic(id, ok = false) {
   const a = S.aplic.find((x) => x.id === id); if (!a) return;
-  if (a.historico) { if (!confirm(`Excluir do histórico a aplicação de ${dataBR(a.data)} no ${a.talhao}? (o estoque não muda)`)) return; const bh = writeBatch(db); bh.delete(doc(db, 'aplicacoes', id)); gravar(bh, 'Removida do histórico'); return; }
-  if (!confirm(`Excluir a aplicação de ${dataBR(a.data)} no ${a.talhao} e devolver os produtos ao estoque?`)) return;
+  if (a.historico) { if (!ok && !confirm(`Excluir do histórico a aplicação de ${dataBR(a.data)} no ${a.talhao}? (o estoque não muda)`)) return; const bh = writeBatch(db); bh.delete(doc(db, 'aplicacoes', id)); gravar(bh, 'Removida do histórico'); return; }
+  if (!ok && !confirm(`Excluir a aplicação de ${dataBR(a.data)} no ${a.talhao} e devolver os produtos ao estoque?`)) return;
   const b = writeBatch(db);
   b.delete(doc(db, 'aplicacoes', id));
   S.movs.filter((m) => m.aplicacaoId === id).forEach((m) => b.delete(doc(db, 'movimentos', m.id)));
@@ -1304,6 +1417,9 @@ function ligarEventos() {
   $app.querySelectorAll('[data-excluir-op]').forEach((b) => b.onclick = () => excluirOperacao(b.dataset.excluirOp));
   $app.querySelectorAll('[data-pend-foto]').forEach((b) => b.onclick = () => verFoto(b.dataset.pendFoto, 'Foto enviada'));
   $app.querySelectorAll('[data-pend-descartar]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendDescartar); if (!p || !confirm('Descartar esta foto sem lançar?')) return; const bt = writeBatch(db); bt.delete(doc(db, 'pendentes', p.id)); if (p.fotoId) bt.delete(doc(db, 'fotos', p.fotoId)); gravar(bt, 'Descartado'); });
+  $app.querySelectorAll('[data-pedir-exc]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const [t, i] = b.dataset.pedirExc.split('|'); pedirExclusao(t, i); });
+  $app.querySelectorAll('[data-aprovar-exc]').forEach((b) => b.onclick = () => aprovarExclusao(b.dataset.aprovarExc));
+  $app.querySelectorAll('[data-recusar-exc]').forEach((b) => b.onclick = () => recusarExclusao(b.dataset.recusarExc));
   $app.querySelectorAll('[data-excluir-aplic]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); excluirAplic(b.dataset.excluirAplic); });
   $app.querySelectorAll('[data-excluir-comb]').forEach((b) => b.onclick = () => excluirComb(b.dataset.excluirComb));
   $app.querySelectorAll('[data-excluir-lote]').forEach((b) => b.onclick = () => excluirSimples('lotes', b.dataset.excluirLote, 'Excluir este lote?'));
