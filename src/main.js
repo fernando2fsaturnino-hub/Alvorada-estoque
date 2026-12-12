@@ -904,9 +904,17 @@ async function executarLeitura(tipo, fotoGrande, fotoPequena, extra) {
     if (tipo === 'caderno') revisarAplicacoes(r.aplicacoes || [], fotoPequena, extra);
     else if (tipo === 'produto') revisarProdutos(r.produtos || [], extra);
     else revisarNota(r, fotoPequena, extra);
-  } catch (e) { console.error(e); m.remove(); toast(mensagemErro(e), 'erro'); }
+  } catch (e) { console.error(e); m.remove(); avisoErroLeitura(e); }
 }
 
+function avisoErroLeitura(e) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="sheet"><div class="sheet-cab"><h3>⚠️ Não foi possível ler</h3><button class="x">✕</button></div>
+    <p>${esc(mensagemErro(e))}</p><p class="cinza-txt">Você pode lançar digitado ou usar "Só enviar a foto". Se o erro continuar, tire um print desta tela e mande para a AgroSatur.</p>
+    <details><summary class="cinza-txt">Detalhe técnico</summary><small style="word-break:break-all">${esc(String(e?.message || e).slice(0, 600))}</small></details>
+    <button class="btn primario largo">OK</button></div>`;
+  document.body.appendChild(m); m.querySelectorAll('.x, .btn').forEach((b) => b.onclick = () => m.remove());
+}
 async function lerPendente(p) {
   if (!S.online) return toast('Sem internet para ler a foto', 'erro');
   try {
@@ -914,7 +922,7 @@ async function lerPendente(p) {
     const img = d.data().img;
     const tipoF = p.tipo === 'devolucao' ? 'devolucao' : p.tipo === 'entrada' ? 'entrada' : undefined;
     executarLeitura(p.tipo === 'aplicacao' ? 'caderno' : 'nota', img, img, { fotoId: p.fotoId, pendenteId: p.id, tipoForcado: tipoF });
-  } catch (e) { toast(mensagemErro(e), 'erro'); }
+  } catch (e) { avisoErroLeitura(e); }
 }
 
 function revisarNota(r, foto, extra) {

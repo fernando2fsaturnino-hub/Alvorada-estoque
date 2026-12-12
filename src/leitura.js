@@ -3,7 +3,7 @@
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
 
 // tenta em ordem; se um modelo for desativado pelo Google, passa para o próximo
-const MODELOS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3-flash-preview'];
+const MODELOS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
 let ai = null;
 
 // foto em resolução melhor para leitura (a guardada no banco é menor)
@@ -82,10 +82,13 @@ function extrairJSON(txt) {
 
 export function mensagemErro(e) {
   const s = String(e?.message || e || '');
-  if (/not.?enabled|has not been used|SERVICE_DISABLED|PERMISSION_DENIED|403/i.test(s)) return 'A leitura automática ainda não foi ativada no Firebase (AI Logic).';
-  if (/network|fetch|offline|Failed to fetch/i.test(s)) return 'Sem internet para ler a foto. Salve só a foto e leia depois.';
+  const cod = (s.match(/\[(\d{3})/) || [])[1] || '';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sem internet para ler a foto. Use "Só enviar a foto" e leia depois.';
+  if (/app.?check/i.test(s)) return 'Leitura bloqueada pelo App Check do Firebase (código ' + (cod || '?') + ').';
+  if (/SERVICE_DISABLED|has not been used|not.?enabled/i.test(s)) return 'A leitura automática ainda está sendo ativada no Firebase. Tente de novo em alguns minutos.';
   if (/quota|RESOURCE_EXHAUSTED|429/i.test(s)) return 'Limite de leituras atingido. Tente de novo em alguns minutos.';
-  return 'Não consegui ler a foto: ' + s.slice(0, 140);
+  if (/API key|API_KEY/i.test(s)) return 'A chave do app não tem permissão para a leitura (código ' + (cod || '?') + ').';
+  return 'Não consegui ler a foto' + (cod ? ' (código ' + cod + ')' : '') + ': ' + s.replace(/^.*?:\s*\[\d{3}[^\]]*\]\s*/, '').slice(0, 160);
 }
 
 // tipo: 'nota', 'caderno' ou 'produto'
@@ -103,7 +106,7 @@ export async function lerFoto(app, dataUrl, tipo, ctx) {
     } catch (e) {
       ultimoErro = e;
       // só tenta outro modelo se o problema for o modelo não existir
-      if (!/not.?found|404|is not supported|unsupported model/i.test(String(e?.message || ''))) throw e;
+      if (!/not.?found|\[404|is not supported|unsupported model|model.*(retired|deprecated|unavailable)/i.test(String(e?.message || ''))) throw e;
     }
   }
   throw ultimoErro;
