@@ -3,7 +3,7 @@
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
 
 // tenta em ordem; se um modelo for desativado pelo Google, passa para o próximo
-const MODELOS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+const MODELOS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
 let ai = null;
 
 // foto em resolução melhor para leitura (a guardada no banco é menor)
@@ -106,7 +106,8 @@ export async function lerFoto(app, dataUrl, tipo, ctx) {
     } catch (e) {
       ultimoErro = e;
       // só tenta outro modelo se o problema for o modelo não existir
-      if (!/not.?found|\[404|is not supported|unsupported model|model.*(retired|deprecated|unavailable)/i.test(String(e?.message || ''))) throw e;
+      // tenta o próximo modelo se este não existir ou estiver sem cota (ex.: modelo que exige faturamento no Gemini)
+      if (!/not.?found|\[404|\[429|RESOURCE_EXHAUSTED|quota|is not supported|unsupported model|model.*(retired|deprecated|unavailable)/i.test(String(e?.message || ''))) throw e;
     }
   }
   throw ultimoErro;
