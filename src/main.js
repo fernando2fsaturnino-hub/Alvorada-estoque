@@ -299,13 +299,19 @@ function telaEstoque() {
     }).join('') || '<div class="vazio">Nenhum produto encontrado.</div>'}</div>`;
 }
 function telaAplicacoes() {
+  const temHist = S.aplic.some((a) => a.historico);
   return `${podeLancar() ? `<button class="btn primario largo" data-acao="nova-aplicacao">🚜 Registrar nova aplicação</button>` : ''}
+    ${ehDono() && !temHist ? `<div class="card"><h3>📥 Importar histórico de aplicações</h3><p class="cinza-txt">Aplicações já lançadas na planilha da AgroSatur. Entram só como histórico – o estoque NÃO é descontado de novo.</p>
+      <label class="btn">Escolher arquivo<input type="file" data-importar-aplic hidden></label>
+      <p class="cinza-txt">Ou abra o arquivo, copie todo o texto e cole aqui:</p>
+      <textarea id="txtAplic" rows="3" placeholder="Cole aqui o conteúdo do arquivo de aplicações"></textarea>
+      <button class="btn" data-importar-aplic-texto>Importar texto colado</button></div>` : ''}
     <div class="lista">${S.aplic.map((a) => `<div class="card aplic" data-aplic="${a.id}">
       <div class="aplic-cab"><b>${dataBR(a.data)} · ${esc(a.talhao)}</b><span>${fmt(a.area, 1)} ha</span></div>
       <small>${esc(a.operador || '')}${a.maquina ? ' · ' + esc(a.maquina) : ''}${a.vazao ? ' · ' + fmt(a.vazao) + ' L/ha' : ''}</small>
-      <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${fmt(i.dose, 3)} ${esc(i.unid)}/ha <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
-      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}<small class="cinza-txt">Lançado por ${esc(a.usuarioNome || '')}</small>
-      ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">Excluir e devolver ao estoque</button>` : ''}
+      <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
+      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
+      ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : ''}
     </div>`).join('') || '<div class="vazio">Nenhuma aplicação registrada.</div>'}</div>`;
 }
 function consumoMaquinas() {
@@ -409,7 +415,7 @@ function montarRelatorio() {
     as.forEach((a) => {
       area += Number(a.area || 0);
       linhas.push({ _grupo: 1, data: dataBR(a.data), talhao: a.talhao, area: Number(a.area || 0), prod: [a.operador, a.maquina, a.vazao ? fmt(a.vazao) + ' L/ha' : ''].filter(Boolean).join(' · '), obs: a.obs });
-      (a.itens || []).forEach((i) => { linhas.push({ prod: i.produtoNome, dose: Number(i.dose), unid: i.unid + '/ha', cons: Number(i.consumo) }); const r = tot[i.produtoNome] ||= { nome: i.produtoNome, unid: i.unid, cons: 0 }; r.cons += Number(i.consumo || 0); });
+      (a.itens || []).forEach((i) => { linhas.push({ prod: i.produtoNome, dose: i.dose ? Number(i.dose) : null, unid: i.dose ? i.unid + '/ha' : i.unid, cons: Number(i.consumo) }); const r = tot[i.produtoNome] ||= { nome: i.produtoNome, unid: i.unid, cons: 0 }; r.cons += Number(i.consumo || 0); });
     });
     return { titulo: 'Aplicações' + (REL.talhao ? ' – ' + REL.talhao : ''), subtitulo: per + ` · ${as.length} aplicações · ${fmt(area, 1)} ha aplicados`,
       colunas: [{ t: 'Data', k: 'data' }, { t: 'Talhão', k: 'talhao' }, { t: 'Área (ha)', k: 'area', num: 1, casas: 1 }, { t: 'Produto / operador', k: 'prod', larg: 55 }, { t: 'Dose', k: 'dose', num: 1, casas: 3 }, { t: 'Unid.', k: 'unid' }, { t: 'Consumo', k: 'cons', num: 1, casas: 2 }, { t: 'Obs.', k: 'obs' }],
@@ -554,6 +560,20 @@ function formPreco(produtoId) {
   });
 }
 
+function importarAplicTexto(texto) {
+  try {
+    const j = JSON.parse(texto.slice(texto.indexOf('{')));
+    const as = j.aplicacoes; if (!Array.isArray(as) || !as.length) throw new Error('arquivo sem aplicações');
+    const ja = new Set(S.aplic.map((a) => a.data + '|' + a.talhao));
+    const novas = as.filter((a) => !ja.has(a.data + '|' + a.talhao));
+    if (!novas.length) return toast('Essas aplicações já estão no histórico');
+    if (!confirm(`Importar ${novas.length} aplicações para o histórico? O estoque NÃO será descontado (as baixas já estão no saldo).`)) return;
+    const bt = writeBatch(db);
+    novas.forEach((a) => bt.set(doc(collection(db, 'aplicacoes')), { ...a, historico: true,
+      itens: a.itens.map((i) => { const p = S.produtos.find((x) => x.nome === i.produtoNome); return { ...i, produtoId: p ? p.id : '' }; }), ...quem(), criadoEm: serverTimestamp() }));
+    gravar(bt, `${novas.length} aplicações importadas para o histórico`);
+  } catch (e) { toast('Arquivo inválido: ' + e.message, 'erro'); }
+}
 function importarNotasTexto(texto) {
     try {
       const j = JSON.parse(texto.slice(texto.indexOf('{') >= 0 && (texto.indexOf('[') < 0 || texto.indexOf('{') < texto.indexOf('[')) ? texto.indexOf('{') : texto.indexOf('['))); const ns = Array.isArray(j) ? j : j.notas;
@@ -857,7 +877,9 @@ async function excluirMov(id) {
   gravar(b, 'Lançamento excluído e estoque corrigido');
 }
 async function excluirAplic(id) {
-  const a = S.aplic.find((x) => x.id === id); if (!a || !confirm(`Excluir a aplicação de ${dataBR(a.data)} no ${a.talhao} e devolver os produtos ao estoque?`)) return;
+  const a = S.aplic.find((x) => x.id === id); if (!a) return;
+  if (a.historico) { if (!confirm(`Excluir do histórico a aplicação de ${dataBR(a.data)} no ${a.talhao}? (o estoque não muda)`)) return; const bh = writeBatch(db); bh.delete(doc(db, 'aplicacoes', id)); gravar(bh, 'Removida do histórico'); return; }
+  if (!confirm(`Excluir a aplicação de ${dataBR(a.data)} no ${a.talhao} e devolver os produtos ao estoque?`)) return;
   const b = writeBatch(db);
   b.delete(doc(db, 'aplicacoes', id));
   S.movs.filter((m) => m.aplicacaoId === id).forEach((m) => b.delete(doc(db, 'movimentos', m.id)));
@@ -923,6 +945,10 @@ function ligarEventos() {
     const f = inpN.files[0]; if (!f) return;
     importarNotasTexto(await f.text());
   };
+  const inpA = $app.querySelector('[data-importar-aplic]');
+  if (inpA) inpA.onchange = async () => { const f = inpA.files[0]; if (f) importarAplicTexto(await f.text()); };
+  const btA = $app.querySelector('[data-importar-aplic-texto]');
+  if (btA) btA.onclick = (e) => { e.stopPropagation(); const t = $app.querySelector('#txtAplic').value.trim(); if (!t) return toast('Cole o conteúdo do arquivo primeiro', 'erro'); importarAplicTexto(t); };
   const btTxt = $app.querySelector('[data-importar-texto]');
   if (btTxt) btTxt.onclick = (e) => { e.stopPropagation(); const t = $app.querySelector('#txtNotas').value.trim(); if (!t) return toast('Cole o conteúdo do arquivo primeiro', 'erro'); importarNotasTexto(t); };
   const acoes = {
