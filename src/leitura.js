@@ -1,0 +1,95 @@
+// Leitura automática de fotos (notas fiscais e caderno de aplicações) com o Gemini
+// pelo Firebase AI Logic. Não há chave no código: o acesso é feito pelo próprio projeto Firebase.
+import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
+
+// tenta em ordem; se um modelo for desativado pelo Google, passa para o próximo
+const MODELOS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3-flash-preview'];
+let ai = null;
+
+// foto em resolução melhor para leitura (a guardada no banco é menor)
+export function fotoParaLeitura(file, max = 1800, q = 0.82) {
+  return new Promise((ok, erro) => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = erro; img.src = url;
+  });
+}
+
+function catalogo(produtos) {
+  return produtos.map((p) => `${p.id} | ${p.nome} | unidade: ${p.unid}${p.marca ? ' | ' + p.marca : ''}${p.ativo ? ' | ' + p.ativo : ''}`).join('\n');
+}
+
+function promptNota(ctx) {
+  return `Você lê fotos de NOTAS FISCAIS (DANFE) de insumos agrícolas de uma fazenda no Brasil.
+Responda SOMENTE com um JSON válido, sem texto antes ou depois, neste formato:
+{"tipoDocumento":"entrada" ou "devolucao","nf":"número da nota","fornecedor":"razão social do emitente (ou do destinatário, se for devolução emitida pela fazenda)","dataEmissao":"AAAA-MM-DD","vencimento":"AAAA-MM-DD do 1º vencimento da fatura/duplicata ou vazio","nfReferenciada":"número da nota original citada (só em devolução) ou vazio","itens":[{"descricao":"texto do produto como está na nota","produtoId":"id do catálogo ou null","quantidade":número,"unidadeNota":"unidade escrita na nota","lote":"","validade":"AAAA-MM-DD ou vazio","valorTotal":número do valor total do item em reais}]}
+
+Regras:
+- É "devolucao" quando a natureza da operação fala em devolução ou o CFOP é 1202, 2202, 5202, 6202, 1411, 2411, 5411 ou 6411. Senão é "entrada".
+- Para cada item, escolha no CATÁLOGO o produto correspondente (mesmo nome comercial; ignore diferenças de embalagem, maiúsculas e acentos). Se não houver correspondente claro, use null.
+- "quantidade" deve estar NA UNIDADE DO CATÁLOGO do produto escolhido. Converta embalagens: ex. 20 galões de 10 L = 200 (L); 4 caixas de 4 x 5 L = 80 (L); 50 sacos de 25 kg = 1250 (kg); mL→L e g→kg. Se a nota já estiver em L ou kg, use direto.
+- Lote e validade ficam geralmente em "dados adicionais" ou na descrição do item.
+- Números com ponto decimal (ex. 1250.5). Datas sempre AAAA-MM-DD. Não invente: o que não estiver legível fica vazio ou null.
+
+CATÁLOGO (id | nome | unidade | marca | ativo):
+${catalogo(ctx.produtos)}`;
+}
+
+function promptCaderno(ctx) {
+  return `Você lê fotos de FICHAS / CADERNO DE APLICAÇÃO de defensivos e fertilizantes de uma fazenda no Brasil (anotações à mão ou impressas).
+Responda SOMENTE com um JSON válido, sem texto antes ou depois, neste formato:
+{"aplicacoes":[{"data":"AAAA-MM-DD","talhao":"nome do talhão EXATAMENTE como na lista, ou o texto lido se não houver","area":número de hectares,"vazao":número L/ha ou null,"operador":"","obs":"alvo, estádio, tipo de aplicação etc.","itens":[{"descricao":"produto como escrito","produtoId":"id do catálogo ou null","dose":número por hectare NA UNIDADE DO CATÁLOGO}]}]}
+
+Regras:
+- Uma foto pode ter várias aplicações (lotes/talhões ou datas diferentes): uma entrada por talhão e data.
+- Se a ficha trouxer só a quantidade total do produto e a área, calcule a dose = total ÷ área.
+- Converta a dose para a unidade do catálogo: mL/ha → L/ha (÷1000), g/ha → kg/ha (÷1000).
+- Escolha o produto no CATÁLOGO pelo nome comercial (ignore maiúsculas, acentos e abreviações óbvias). Sem correspondente claro: null.
+- Ano: se a data não tiver ano, use ${ctx.ano}. Datas AAAA-MM-DD. Não invente valores.
+
+TALHÕES (nome | área ha):
+${ctx.talhoes.map((t) => `${t.nome} | ${t.area}`).join('\n')}
+
+CATÁLOGO (id | nome | unidade | marca | ativo):
+${catalogo(ctx.produtos)}`;
+}
+
+function extrairJSON(txt) {
+  const t = String(txt || '').replace(/```json|```/g, '').trim();
+  const i = t.indexOf('{'); const f = t.lastIndexOf('}');
+  if (i < 0 || f < i) throw new Error('A leitura não retornou dados.');
+  return JSON.parse(t.slice(i, f + 1));
+}
+
+export function mensagemErro(e) {
+  const s = String(e?.message || e || '');
+  if (/not.?enabled|has not been used|SERVICE_DISABLED|PERMISSION_DENIED|403/i.test(s)) return 'A leitura automática ainda não foi ativada no Firebase (AI Logic).';
+  if (/network|fetch|offline|Failed to fetch/i.test(s)) return 'Sem internet para ler a foto. Salve só a foto e leia depois.';
+  if (/quota|RESOURCE_EXHAUSTED|429/i.test(s)) return 'Limite de leituras atingido. Tente de novo em alguns minutos.';
+  return 'Não consegui ler a foto: ' + s.slice(0, 140);
+}
+
+// tipo: 'nota' ou 'caderno'
+export async function lerFoto(app, dataUrl, tipo, ctx) {
+  if (!ai) ai = getAI(app, { backend: new GoogleAIBackend() });
+  const base64 = dataUrl.split(',')[1];
+  const partes = [{ text: tipo === 'caderno' ? promptCaderno(ctx) : promptNota(ctx) }, { inlineData: { mimeType: 'image/jpeg', data: base64 } }];
+  let ultimoErro;
+  for (const nome of MODELOS) {
+    try {
+      const modelo = getGenerativeModel(ai, { model: nome, generationConfig: { temperature: 0, responseMimeType: 'application/json' } });
+      const r = await modelo.generateContent(partes);
+      return extrairJSON(r.response.text());
+    } catch (e) {
+      ultimoErro = e;
+      // só tenta outro modelo se o problema for o modelo não existir
+      if (!/not.?found|404|is not supported|unsupported model/i.test(String(e?.message || ''))) throw e;
+    }
+  }
+  throw ultimoErro;
+}

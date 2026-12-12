@@ -12,6 +12,7 @@ import {
 import { firebaseConfig, FAZENDA, ADMIN_EMAIL } from './config.js';
 import DADOS from './dados-iniciais.js';
 import { gerarPDF, gerarCSV } from './relatorios.js';
+import { lerFoto, fotoParaLeitura, mensagemErro } from './leitura.js';
 
 // ---------------- Atualização do aplicativo ----------------
 const VERSAO = __VERSAO__;
@@ -75,7 +76,7 @@ const auth = initializeAuth(fbApp, { persistence: [indexedDBLocalPersistence, br
 const S = {
   user: null, papel: null, nomeUsuario: '', fin: false,
   produtos: [], lotes: [], movs: [], aplic: [], comb: [],
-  maquinas: [], talhoes: [], usuarios: [], pend: [], tanque: null, notas: [], precos: [],
+  maquinas: [], talhoes: [], usuarios: [], pend: [], oper: [], tanque: null, notas: [], precos: [],
   tela: 'inicio', filtroSeg: 'Todos', busca: '', online: navigator.onLine,
   pendentes: false, carregado: false, atualizacao: null
 };
@@ -195,6 +196,7 @@ function iniciarDados() {
   ouvir(query(collection(db, 'combustivel'), orderBy('data', 'desc'), limit(800)), 'comb');
   ouvir(collection(db, 'maquinas'), 'maquinas', ord);
   ouvir(collection(db, 'talhoes'), 'talhoes', ord);
+  ouvir(query(collection(db, 'operacoes'), orderBy('inicio', 'desc'), limit(200)), 'oper');
   ouvir(collection(db, 'pendentes'), 'pend', (a) => a.sort((x, y) => (y.data || '').localeCompare(x.data || '')));
   const un = onSnapshot(doc(db, 'config', 'tanque'), (d) => { S.tanque = d.exists() ? d.data() : null; agendarRender(); });
   unsubs.push(un);
@@ -260,15 +262,18 @@ function telaInicio() {
       <div class="kpi ${venc ? 'alerta' : ''}" data-ir="vencimentos"><b>${venc}</b><span>lotes vencidos</span></div>
     </div>
     ${podeLancar() ? `<div class="atalhos">
-      <button class="btn primario" data-acao="nova-aplicacao">🚜 Nova aplicação</button>
+      <button class="btn primario" data-acao="ler-foto">🤖 Lançar por foto</button>
+      <button class="btn primario" data-acao="iniciar-operacao">▶️ Iniciar aplicação no talhão</button>
+      <button class="btn" data-acao="nova-aplicacao">🚜 Nova aplicação</button>
       <button class="btn" data-acao="nova-saida">➖ Saída de produto</button>
       <button class="btn" data-acao="nova-entrada">➕ Entrada (NF)</button>
       <button class="btn" data-acao="nova-devolucao">↩️ Devolução (NF)</button>
       <button class="btn" data-acao="abastecer">⛽ Abastecer máquina</button>
     </div>` : ''}
+    ${cardOperacoes()}
     ${S.pend.length ? `<div class="card destaque"><h3>📷 Lançamentos por foto aguardando (${S.pend.length})</h3>
-      ${S.pend.map((p) => `<div class="linha"><span>${({ entrada: 'Entrada', devolucao: 'Devolução' })[p.tipo] || 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
-        <span class="acoes"><button class="mini" data-pend-foto="${p.fotoId}">ver</button>${podeLancar() ? `<button class="mini" data-pend-lancar="${p.id}">lançar</button>` : ''}${isAdmin() ? `<button class="x" data-pend-descartar="${p.id}">✕</button>` : ''}</span></div>`).join('')}</div>` : ''}
+      ${S.pend.map((p) => `<div class="linha"><span>${({ entrada: 'Entrada', devolucao: 'Devolução', nota: 'Nota fiscal', aplicacao: 'Caderno de aplicação' })[p.tipo] || 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
+        <span class="acoes"><button class="mini" data-pend-foto="${p.fotoId}">ver</button>${podeLancar() && p.tipo !== 'saida' ? `<button class="mini" data-pend-ler="${p.id}">🤖 ler</button>` : ''}${podeLancar() ? `<button class="mini" data-pend-lancar="${p.id}">lançar</button>` : ''}${isAdmin() ? `<button class="x" data-pend-descartar="${p.id}">✕</button>` : ''}</span></div>`).join('')}</div>` : ''}
     ${t ? `<div class="card"><h3>Tanque de diesel</h3><div class="barra"><div style="width:${pct ?? 0}%"></div></div>
       <p><b>${fmt(t.saldo, 0)} L</b>${t.capacidade ? ` de ${fmt(t.capacidade, 0)} L` : ''}</p></div>` : ''}
     <div class="card"><h3>Validades (até 90 dias) <button class="mini" data-ir="vencimentos">ver todos</button></h3>
@@ -301,7 +306,8 @@ function telaEstoque() {
 }
 function telaAplicacoes() {
   const temHist = S.aplic.some((a) => a.historico);
-  return `${podeLancar() ? `<button class="btn primario largo" data-acao="nova-aplicacao">🚜 Registrar nova aplicação</button>` : ''}
+  return `${podeLancar() ? `<button class="btn primario largo" data-acao="iniciar-operacao">▶️ Iniciar aplicação no talhão (foto)</button><button class="btn largo" data-acao="nova-aplicacao">🚜 Registrar nova aplicação</button><button class="btn largo" data-acao="ler-foto">🤖 Lançar pela foto do caderno</button>` : ''}
+    ${listaOperacoes()}
     ${ehDono() && !temHist ? `<div class="card"><h3>📥 Importar histórico de aplicações</h3><p class="cinza-txt">Aplicações já lançadas na planilha da AgroSatur. Entram só como histórico – o estoque NÃO é descontado de novo.</p>
       <label class="btn">Escolher arquivo<input type="file" data-importar-aplic hidden></label>
       <p class="cinza-txt">Ou abra o arquivo, copie todo o texto e cole aqui:</p>
@@ -311,7 +317,7 @@ function telaAplicacoes() {
       <div class="aplic-cab"><b>${dataBR(a.data)} · ${esc(a.talhao)}</b><span>${fmt(a.area, 1)} ha</span></div>
       <small>${esc(a.operador || '')}${a.maquina ? ' · ' + esc(a.maquina) : ''}${a.vazao ? ' · ' + fmt(a.vazao) + ' L/ha' : ''}</small>
       <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
-      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
+      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}${a.fotoId ? `<button class="mini" data-op-foto="${a.fotoId}">📷 foto</button>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
       ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : ''}
     </div>`).join('') || '<div class="vazio">Nenhuma aplicação registrada.</div>'}</div>`;
 }
@@ -370,7 +376,7 @@ function telaHistorico() {
 const REL = { tipo: 'estoque', de: '', ate: '', talhao: '' };
 const TIPOS_REL = () => [
   ['estoque', '📦 Estoque atual'], ['movimentos', '🔄 Entradas e saídas'], ['aplicacoes', '🚜 Aplicações por talhão'],
-  ['diesel', '⛽ Diesel'], ['lotes', '📅 Lotes e validades'], ...(podeVerValores() ? [['valores', '💰 Valores e vencimentos']] : [])
+  ['operacoes', '⏱️ Início e fim das aplicações'], ['diesel', '⛽ Diesel'], ['lotes', '📅 Lotes e validades'], ...(podeVerValores() ? [['valores', '💰 Valores e vencimentos']] : [])
 ];
 function telaRelatorios() {
   if (!REL.ate) { REL.ate = hoje(); const d = new Date(); d.setDate(d.getDate() - 30); REL.de = d.toISOString().slice(0, 10); }
@@ -380,7 +386,7 @@ function telaRelatorios() {
     <div class="card"><form id="fRel">
       <label>Relatório<select name="tipo">${TIPOS_REL().map(([k, t]) => `<option value="${k}" ${REL.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       ${periodo ? `<div class="dupla"><label>De<input type="date" name="de" value="${REL.de}"></label><label>Até<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
-      ${REL.tipo === 'aplicacoes' ? `<label>Talhão<select name="talhao"><option value="">Todos</option>${S.talhoes.map((t) => `<option ${REL.talhao === t.nome ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></label>` : ''}
+      ${REL.tipo === 'aplicacoes' || REL.tipo === 'operacoes' ? `<label>Talhão<select name="talhao"><option value="">Todos</option>${S.talhoes.map((t) => `<option ${REL.talhao === t.nome ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></label>` : ''}
       <div class="atalhos dois"><button type="button" class="btn primario" data-rel="pdf">📄 Gerar PDF</button><button type="button" class="btn" data-rel="csv">📊 Gerar Excel (CSV)</button></div>
     </form>
     <small class="cinza-txt">No celular abre a opção de salvar, mandar no WhatsApp ou imprimir. O CSV abre no Excel e no Google Planilhas.</small></div>`;
@@ -421,6 +427,12 @@ function montarRelatorio() {
     return { titulo: 'Aplicações' + (REL.talhao ? ' – ' + REL.talhao : ''), subtitulo: per + ` · ${as.length} aplicações · ${fmt(area, 1)} ha aplicados`,
       colunas: [{ t: 'Data', k: 'data' }, { t: 'Talhão', k: 'talhao' }, { t: 'Área (ha)', k: 'area', num: 1, casas: 1 }, { t: 'Produto / operador', k: 'prod', larg: 55 }, { t: 'Dose', k: 'dose', num: 1, casas: 3 }, { t: 'Unid.', k: 'unid' }, { t: 'Consumo', k: 'cons', num: 1, casas: 2 }, { t: 'Obs.', k: 'obs' }],
       linhas, resumo: { titulo: 'Consumo total por produto', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Consumo', k: 'cons', num: 1 }, { t: 'Unid.', k: 'unid' }], linhas: Object.values(tot).sort((a, b) => a.nome.localeCompare(b.nome)) } };
+  }
+  if (t === 'operacoes') {
+    const os = S.oper.filter((o) => noPer((o.inicio || '').slice(0, 10)) && (!REL.talhao || o.talhao === REL.talhao)).sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
+    return { titulo: 'Início e fim das aplicações' + (REL.talhao ? ' – ' + REL.talhao : ''), subtitulo: per + ` · ${os.length} registros`,
+      colunas: [{ t: 'Talhão', k: 'talhao' }, { t: 'Área (ha)', k: 'area', num: 1, casas: 1 }, { t: 'Início', k: 'ini' }, { t: 'Fim', k: 'fim' }, { t: 'Duração', k: 'dur' }, { t: 'Operador', k: 'op' }, { t: 'Máquina', k: 'maq' }, { t: 'Justificativa / obs.', k: 'obs', larg: 50 }],
+      linhas: os.map((o) => ({ talhao: o.talhao, area: Number(o.area || 0), ini: dataHoraBR(o.inicio), fim: o.fim ? dataHoraBR(o.fim) : 'em andamento', dur: o.fim ? duracaoTxt(o.inicio, o.fim) : '', op: o.operador || o.usuarioNome, maq: o.maquina, obs: [o.obsInicio, o.justificativa, o.obsFim].filter(Boolean).join(' · ') })) };
   }
   if (t === 'diesel') {
     const cs = S.comb.filter((c) => noPer(c.data)).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
@@ -632,7 +644,7 @@ function blocoFoto() {
 function ligarFoto(form, estado) {
   form.querySelectorAll('[data-foto]').forEach((inp) => inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
-    try { estado.foto = await comprimirFoto(f); const im = form.querySelector('.foto-prev'); im.src = estado.foto; im.hidden = false; }
+    try { estado.arquivo = f; estado.foto = await comprimirFoto(f); const im = form.querySelector('.foto-prev'); im.src = estado.foto; im.hidden = false; }
     catch { toast('Não foi possível ler a foto', 'erro'); }
   });
 }
@@ -650,11 +662,12 @@ async function verFoto(fotoId, titulo = 'Foto') {
 }
 
 function formMovimento(tipo, produtoId = '', pendente = null) {
+  if (tipo === 'nota') tipo = 'entrada';
   const titulos = { entrada: 'Entrada de produto', saida: 'Saída de produto', ajuste: 'Ajuste de estoque (contagem)', devolucao: 'Devolução ao fornecedor' };
   const estado = { modo: pendente ? 'digitado' : 'digitado', foto: null };
   const alterna = tipo === 'ajuste' || pendente ? '' : `<div class="modo"><button type="button" data-modo="digitado" class="ativo">⌨️ Digitado</button><button type="button" data-modo="foto">📷 Por foto</button></div>
     <div class="dica-foto" hidden>Tire a foto da <b>${tipo === 'devolucao' ? 'nota fiscal de devolução' : 'nota fiscal'}</b>${tipo === 'saida' ? ', da <b>requisição</b> ou dos <b>produtos retirados</b>' : tipo === 'devolucao' ? '' : ' ou dos <b>produtos recebidos</b>'}. Se souber, preencha produto e quantidade e o estoque já é atualizado. Se não, salve só a foto e o responsável faz o lançamento depois.</div>
-    <div class="area-foto" hidden>${blocoFoto()}</div>`;
+    <div class="area-foto" hidden>${blocoFoto()}${tipo !== 'saida' ? '<button type="button" class="btn largo" data-ler-auto>🤖 Ler a nota automaticamente</button>' : ''}</div>`;
   const corpo = `${alterna}
     ${pendente ? `<button type="button" class="btn mini-btn" data-verfoto>📷 Ver a foto enviada${pendente.nota ? ' · ' + esc(pendente.nota) : ''}</button>` : ''}
     <label>Produto<select name="produto">${optProdutos(produtoId)}</select></label>
@@ -675,7 +688,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     ${tipo === 'saida' ? `<label>Destino / talhão<input name="talhao" list="dlTalhoes"></label><datalist id="dlTalhoes">${S.talhoes.map((t) => `<option value="${esc(t.nome)}">`).join('')}</datalist>` : ''}
     <label>Observação<input name="obs" value="${esc(pendente?.nota || '')}"></label>
     <button class="btn primario largo" id="btSalvar">Salvar</button>`;
-  const { form } = modal(titulos[tipo], corpo, (f) => {
+  const { form, fechar } = modal(titulos[tipo], corpo, (f) => {
     const p = prodPorId(f.get('produto')); const q = num(f.get('qtd'));
     const temDados = p && !isNaN(q);
     // modo foto sem produto/quantidade -> fica pendente para o responsável lançar
@@ -711,11 +724,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
       const vd = num(f.get('vdev'));
       if (!isNaN(vd) && vd > 0) {
         // nota negativa: entra na mesma fatura da NF original (mesmo nº e vencimento) e abate o "a pagar"
-        const nfo = (f.get('nforig') || '').trim();
-        const orig = nfo ? S.notas.find((n) => n.nf === nfo && n.valorLiquido > 0) : null;
-        b.set(doc(collection(db, 'notas')), { tipo: 'devolucao', data: f.get('data'), nf: orig ? orig.nf : (f.get('nf') || ''), nfDevolucao: f.get('nf') || '', fornecedor: f.get('fornecedor') || orig?.fornecedor || '',
-          produtoId: p.id, produtoNome: p.nome + ' (devolução)', qtd: -q, unid: p.unid, valorBruto: -vd, valorLiquido: -vd, valorUnit: q ? vd / q : null,
-          vencimento: orig ? orig.vencimento || '' : '', pago: orig ? !!orig.pago : false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
+        notaDevolucao(b, { p, q, vd, nfDev: f.get('nf') || '', nfOrig: f.get('nforig') || '', fornecedor: f.get('fornecedor') || '', data: f.get('data'), movId: mref.id });
       }
     }
     if (pendente) b.delete(doc(db, 'pendentes', pendente.id));
@@ -733,6 +742,12 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     form.querySelector('#btSalvar').textContent = foto ? 'Salvar (com foto)' : 'Salvar';
   });
   const vf = form.querySelector('[data-verfoto]'); if (vf) vf.onclick = () => verFoto(pendente.fotoId, 'Foto enviada');
+  const la = form.querySelector('[data-ler-auto]');
+  if (la) la.onclick = async () => {
+    if (!estado.arquivo) return toast('Tire ou escolha a foto da nota primeiro', 'erro');
+    const grande = await fotoParaLeitura(estado.arquivo).catch(() => estado.foto);
+    fechar(); executarLeitura('nota', grande, estado.foto, { tipoForcado: tipo });
+  };
 }
 
 function detalheMov(id) {
@@ -748,22 +763,28 @@ function detalheMov(id) {
   const ex = m.querySelector('[data-ex]'); if (ex) ex.onclick = () => { m.remove(); document.body.classList.remove('travado'); excluirMov(id); };
 }
 
-function formAplicacao() {
+function formAplicacao(pre = null) {
+  if (pre && !Array.isArray(pre.itens)) pre = null;
   const linhaItem = (i) => `<div class="item-aplic" data-i="${i}"><select name="p${i}">${optProdutos()}</select><input name="d${i}" inputmode="decimal" placeholder="dose/ha"><span class="cons" id="c${i}"></span></div>`;
+  const naoAchou = (pre?.itens || []).filter((i) => !prodPorId(i.produtoId)).map((i) => i.descricao).filter(Boolean);
+  const talhaoLido = pre?.talhao && !S.talhoes.some((t) => t.nome === pre.talhao) ? pre.talhao : '';
   const corpo = `
+    ${pre ? `${pre.comp?.fotoId || pre.comp?.foto ? '<button type="button" class="btn mini-btn" data-ver-foto-ap>📷 Ver a foto</button>' : ''}
+      ${pre.lido ? '<p class="aviso-ia">🤖 Dados lidos da foto. <b>Confira tudo antes de salvar.</b></p>' : ''}
+      ${naoAchou.length ? `<p class="aviso-ia">Não identifiquei no cadastro: <b>${naoAchou.map(esc).join(', ')}</b>. Escolha o produto nas linhas vazias.</p>` : ''}` : '<button type="button" class="btn largo" data-ler-caderno>🤖 Preencher pela foto do caderno</button>'}
     <div class="dupla"><label>Data<input type="date" name="data" value="${hoje()}" required></label>
     <label>Área (ha)<input name="area" inputmode="decimal" required></label></div>
-    <label>Talhão<select name="talhao" required><option value="">Selecione...</option>${S.talhoes.map((t) => `<option value="${esc(t.nome)}" data-area="${t.area}">${esc(t.nome)} (${fmt(t.area, 1)} ha)</option>`).join('')}<option value="Outro">Outro</option></select></label>
+    <label>Talhão<select name="talhao" required><option value="">Selecione...</option>${S.talhoes.map((t) => `<option value="${esc(t.nome)}" data-area="${t.area}">${esc(t.nome)} (${fmt(t.area, 1)} ha)</option>`).join('')}${talhaoLido ? `<option value="${esc(talhaoLido)}">${esc(talhaoLido)} (lido da foto)</option>` : ''}<option value="Outro">Outro</option></select></label>
     <div class="dupla"><label>Máquina<select name="maquina"><option value="">–</option>${S.maquinas.map((m) => `<option>${esc(m.nome)}</option>`).join('')}</select></label>
     <label>Vazão (L/ha)<input name="vazao" inputmode="decimal"></label></div>
     <label>Operador<input name="operador"></label>
     <h4>Produtos da calda <small>(dose por hectare, na unidade do produto)</small></h4>
-    <div id="itens">${[0, 1, 2].map(linhaItem).join('')}</div>
+    <div id="itens">${Array.from({ length: Math.max(3, pre?.itens?.length || 0) }, (_, i) => linhaItem(i)).join('')}</div>
     <button type="button" class="btn mini-btn" id="maisItem">+ adicionar produto</button>
     <label>Observação<input name="obs" placeholder="Ex.: estádio, alvo, condições"></label>
     <button class="btn primario largo">Salvar aplicação e dar baixa</button>`;
-  let n = 3;
-  const { form } = modal('Nova aplicação', corpo, (f) => {
+  let n = Math.max(3, pre?.itens?.length || 0);
+  const { form, fechar } = modal(pre?.titulo || 'Nova aplicação', corpo, (f) => {
     const area = num(f.get('area')); if (!(area > 0)) { toast('Informe a área', 'erro'); return false; }
     const itens = [];
     for (let i = 0; i < n; i++) {
@@ -776,12 +797,17 @@ function formAplicacao() {
     const b = writeBatch(db);
     const aref = doc(collection(db, 'aplicacoes'));
     const base = { data: f.get('data'), talhao: f.get('talhao'), area, maquina: f.get('maquina') || '', vazao: num(f.get('vazao')) || null, operador: f.get('operador') || '', obs: f.get('obs') || '' };
-    b.set(aref, { ...base, itens, ...quem(), criadoEm: serverTimestamp() });
+    let fotoId = '';
+    if (pre?.comp) { if (!pre.comp.fotoId && pre.comp.foto) pre.comp.fotoId = salvarFoto(b, pre.comp.foto, { tipo: 'aplicacao' }); fotoId = pre.comp.fotoId || ''; }
+    const extra = { ...(fotoId ? { fotoId } : {}), ...(pre?.operacaoId ? { operacaoId: pre.operacaoId } : {}), ...(pre?.lido ? { lidoPorFoto: true } : {}) };
+    b.set(aref, { ...base, itens, ...extra, ...quem(), criadoEm: serverTimestamp() });
+    if (pre?.operacaoId) b.update(doc(db, 'operacoes', pre.operacaoId), { aplicacaoId: aref.id });
     itens.forEach((it) => {
       b.set(doc(collection(db, 'movimentos')), { tipo: 'aplicacao', aplicacaoId: aref.id, produtoId: it.produtoId, produtoNome: it.produtoNome, unid: it.unid, qtd: it.consumo, data: base.data, talhao: base.talhao, obs: `${fmt(it.dose, 3)} ${it.unid}/ha em ${fmt(area, 1)} ha`, ...quem(), criadoEm: serverTimestamp() });
       b.update(doc(db, 'produtos', it.produtoId), { qtd: increment(-it.consumo), atualizadoEm: serverTimestamp() });
     });
     gravar(b, `Aplicação salva – baixa de ${itens.length} produto(s)`);
+    if (pre?.depois) setTimeout(pre.depois, 400);
   });
   const atualiza = () => {
     const area = num(form.area.value);
@@ -793,6 +819,265 @@ function formAplicacao() {
   form.talhao.onchange = () => { const o = form.talhao.selectedOptions[0]; if (o?.dataset.area) form.area.value = String(o.dataset.area).replace('.', ','); atualiza(); };
   form.addEventListener('input', atualiza); form.addEventListener('change', atualiza);
   form.querySelector('#maisItem').onclick = () => { form.querySelector('#itens').insertAdjacentHTML('beforeend', linhaItem(n)); n++; };
+  if (pre) {
+    if (dataOk(pre.data)) form.data.value = pre.data;
+    if (pre.talhao) { form.talhao.value = S.talhoes.some((t) => t.nome === pre.talhao) ? pre.talhao : (talhaoLido || 'Outro'); }
+    if (pre.area > 0) form.area.value = numBR(pre.area); else if (form.talhao.selectedOptions[0]?.dataset.area) form.area.value = numBR(form.talhao.selectedOptions[0].dataset.area);
+    if (pre.vazao > 0) form.vazao.value = numBR(pre.vazao);
+    if (pre.maquina) form.maquina.value = pre.maquina;
+    if (pre.operador) form.operador.value = pre.operador;
+    if (pre.obs) form.obs.value = pre.obs;
+    pre.itens.forEach((it, i) => { if (prodPorId(it.produtoId)) form['p' + i].value = it.produtoId; if (it.dose > 0) form['d' + i].value = numBR(it.dose); });
+    atualiza();
+    const vf = form.querySelector('[data-ver-foto-ap]');
+    if (vf) vf.onclick = () => { if (pre.comp.fotoId) verFoto(pre.comp.fotoId, 'Foto'); else { const m = document.createElement('div'); m.className = 'modal visor'; m.innerHTML = `<div class="sheet"><div class="sheet-cab"><h3>Foto</h3><button class="x">✕</button></div><img src="${pre.comp.foto}" class="foto-grande"></div>`; document.body.appendChild(m); m.querySelector('.x').onclick = () => m.remove(); } };
+  }
+  const lc = form.querySelector('[data-ler-caderno]');
+  if (lc) lc.onclick = () => { fechar(); leitorFoto('caderno'); };
+}
+
+// ---------------- Utilidades da leitura e das operações ----------------
+const dataOk = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : '');
+const numBR = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? '' : String(Number(v)).replace('.', ','));
+const agoraLocal = () => { const d = new Date(); const z = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
+const dataHoraBR = (s) => (s ? `${dataBR(s.slice(0, 10))} ${s.slice(11, 16)}` : '');
+const horasEntre = (a, b) => (new Date(b) - new Date(a)) / 3600000;
+const duracaoTxt = (a, b) => { const h = horasEntre(a, b); if (!(h >= 0)) return ''; const hh = Math.floor(h); const mm = Math.round((h - hh) * 60); return hh >= 24 ? `${Math.floor(hh / 24)}d ${hh % 24}h${String(mm).padStart(2, '0')}` : `${hh}h${String(mm).padStart(2, '0')}`; };
+const HA_POR_HORA = 12; // rendimento de referência do pulverizador (ha por hora, já contando reabastecimentos)
+
+function notaDevolucao(b, { p, q, vd, nfDev, nfOrig, fornecedor, data, movId }) {
+  // nota negativa: entra na mesma fatura da NF original (mesmo nº e vencimento) e abate o "a pagar"
+  const nfo = (nfOrig || '').trim();
+  const orig = nfo ? S.notas.find((n) => n.nf === nfo && n.valorLiquido > 0) : null;
+  b.set(doc(collection(db, 'notas')), { tipo: 'devolucao', data, nf: orig ? orig.nf : nfDev, nfDevolucao: nfDev, fornecedor: fornecedor || orig?.fornecedor || '',
+    produtoId: p.id, produtoNome: p.nome + ' (devolução)', qtd: -q, unid: p.unid, valorBruto: -vd, valorLiquido: -vd, valorUnit: q ? vd / q : null,
+    vencimento: orig ? orig.vencimento || '' : '', pago: orig ? !!orig.pago : false, movimentoId: movId, ...quem(), criadoEm: serverTimestamp() });
+}
+function apagarPendente(id) { const b = writeBatch(db); b.delete(doc(db, 'pendentes', id)); b.commit().catch(() => {}); }
+
+// ---------------- Leitura automática de fotos (IA) ----------------
+const ctxLeitura = () => ({ produtos: S.produtos.map((p) => ({ id: p.id, nome: p.nome, unid: p.unid, marca: p.marca || '', ativo: p.ativo || '' })), talhoes: S.talhoes.map((t) => ({ nome: t.nome, area: t.area })), ano: hoje().slice(0, 4) });
+
+function leitorFoto(tipoIni = 'nota') {
+  const estado = { foto: null, arquivo: null, tipo: tipoIni };
+  const { form, fechar } = modal('🤖 Lançar por foto', `
+    <div class="modo"><button type="button" data-tl="nota" class="${tipoIni === 'nota' ? 'ativo' : ''}">🧾 Nota fiscal</button><button type="button" data-tl="caderno" class="${tipoIni === 'caderno' ? 'ativo' : ''}">🚜 Caderno de aplicação</button></div>
+    <p class="cinza-txt" id="dicaLeitor"></p>
+    ${blocoFoto()}
+    <button type="button" class="btn primario largo" data-ler>🤖 Ler a foto e conferir</button>
+    <button type="button" class="btn largo" data-so-foto>📤 Só enviar a foto (lançar depois)</button>`, () => false);
+  const dica = () => { form.querySelector('#dicaLeitor').innerHTML = estado.tipo === 'nota'
+    ? 'Foto da <b>nota de entrada ou de devolução</b>, inteira e bem iluminada. O app identifica o tipo, os produtos, quantidades, lote e validade. Você confere antes de salvar.'
+    : 'Foto da <b>ficha / caderno de aplicação</b>. O app lê data, talhão, área e as doses. Você confere cada aplicação antes de dar baixa no estoque.'; };
+  dica();
+  form.querySelectorAll('[data-tl]').forEach((bt) => bt.onclick = () => { estado.tipo = bt.dataset.tl; form.querySelectorAll('[data-tl]').forEach((x) => x.classList.toggle('ativo', x === bt)); dica(); });
+  ligarFoto(form, estado);
+  form.querySelector('[data-ler]').onclick = async () => {
+    if (!estado.arquivo) return toast('Tire ou escolha a foto', 'erro');
+    if (!S.online) return toast('Sem internet para ler. Use "Só enviar a foto".', 'erro');
+    const grande = await fotoParaLeitura(estado.arquivo).catch(() => estado.foto);
+    fechar(); executarLeitura(estado.tipo, grande, estado.foto, {});
+  };
+  form.querySelector('[data-so-foto]').onclick = () => {
+    if (!estado.foto) return toast('Tire ou escolha a foto', 'erro');
+    const b = writeBatch(db);
+    const tipo = estado.tipo === 'caderno' ? 'aplicacao' : 'nota';
+    const fotoId = salvarFoto(b, estado.foto, { tipo });
+    b.set(doc(collection(db, 'pendentes')), { tipo, fotoId, data: hoje(), nota: '', ...quem(), criadoEm: serverTimestamp() });
+    gravar(b, 'Foto enviada – aguardando lançamento'); fechar();
+  };
+}
+
+async function executarLeitura(tipo, fotoGrande, fotoPequena, extra) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = '<div class="sheet"><h3>🤖 Lendo a foto...</h3><p class="cinza-txt">Isso leva de 10 a 40 segundos. Não feche o aplicativo.</p><div class="carregando"></div></div>';
+  document.body.appendChild(m);
+  try {
+    const r = await lerFoto(fbApp, fotoGrande, tipo, ctxLeitura());
+    m.remove();
+    if (tipo === 'caderno') revisarAplicacoes(r.aplicacoes || [], fotoPequena, extra); else revisarNota(r, fotoPequena, extra);
+  } catch (e) { console.error(e); m.remove(); toast(mensagemErro(e), 'erro'); }
+}
+
+async function lerPendente(p) {
+  if (!S.online) return toast('Sem internet para ler a foto', 'erro');
+  try {
+    const d = await getDoc(doc(db, 'fotos', p.fotoId)); if (!d.exists()) return toast('Foto não encontrada', 'erro');
+    const img = d.data().img;
+    const tipoF = p.tipo === 'devolucao' ? 'devolucao' : p.tipo === 'entrada' ? 'entrada' : undefined;
+    executarLeitura(p.tipo === 'aplicacao' ? 'caderno' : 'nota', img, img, { fotoId: p.fotoId, pendenteId: p.id, tipoForcado: tipoF });
+  } catch (e) { toast(mensagemErro(e), 'erro'); }
+}
+
+function revisarNota(r, foto, extra) {
+  const itens = Array.isArray(r.itens) ? r.itens : [];
+  if (!itens.length) { toast('Não encontrei produtos na foto. Tente outra foto ou lance digitado.', 'erro'); return; }
+  const fin = podeVerValores();
+  const tipoIni = extra.tipoForcado || (r.tipoDocumento === 'devolucao' ? 'devolucao' : 'entrada');
+  const linha = (it, i) => `<div class="item-lido">
+      <div class="item-lido-cab"><label class="chk"><input type="checkbox" name="ok${i}" checked> Lançar</label><small>Na nota: <b>${esc(it.descricao || '?')}</b>${it.quantidade ? ` · ${fmt(Number(it.quantidade), 2)} ${esc(it.unidadeNota || '')}` : ''}</small></div>
+      <select name="p${i}">${optProdutos(prodPorId(it.produtoId) ? it.produtoId : '')}</select>
+      ${prodPorId(it.produtoId) ? '' : '<small class="alerta-txt">Produto não identificado no cadastro – escolha acima ou desmarque.</small>'}
+      <div class="dupla"><label>Quantidade (unid. do estoque)<input name="q${i}" inputmode="decimal" value="${numBR(it.quantidade)}"></label>${fin ? `<label>Valor do item (R$)<input name="v${i}" inputmode="decimal" value="${numBR(it.valorTotal)}"></label>` : ''}</div>
+      <div class="dupla so-entrada"><label>Lote<input name="l${i}" value="${esc(it.lote || '')}"></label><label>Validade<input type="date" name="val${i}" value="${dataOk(it.validade)}"></label></div></div>`;
+  const { form, fechar } = modal('🤖 Conferir nota lida', `
+    <p class="aviso-ia">Confira cada campo com a nota antes de salvar.</p>
+    ${foto ? '<button type="button" class="btn mini-btn" data-ver-foto-lida>📷 Ver a foto</button>' : ''}
+    <label>Tipo de nota<select name="tipo"><option value="entrada" ${tipoIni === 'entrada' ? 'selected' : ''}>Entrada (compra)</option><option value="devolucao" ${tipoIni === 'devolucao' ? 'selected' : ''}>Devolução ao fornecedor</option></select></label>
+    <div class="dupla"><label>Nº da nota<input name="nf" value="${esc(r.nf || '')}"></label><label>Data<input type="date" name="data" value="${dataOk(r.dataEmissao) || hoje()}" required></label></div>
+    <label>Fornecedor<input name="fornecedor" value="${esc(r.fornecedor || '')}"></label>
+    <label class="so-devol">NF original da compra<input name="nforig" value="${esc(r.nfReferenciada || '')}"></label>
+    ${fin ? `<label class="so-entrada">Vencimento da fatura<input type="date" name="vencfat" value="${dataOk(r.vencimento)}"></label>` : ''}
+    <h4>Produtos (${itens.length})</h4>
+    ${itens.map(linha).join('')}
+    <button class="btn primario largo">Salvar e atualizar o estoque</button>`, (f) => {
+    const tipo = f.get('tipo'); const data = f.get('data'); const nf = f.get('nf') || ''; const forn = f.get('fornecedor') || '';
+    const sel = [];
+    for (let i = 0; i < itens.length; i++) {
+      if (!f.get('ok' + i)) continue;
+      const p = prodPorId(f.get('p' + i)); const q = num(f.get('q' + i));
+      if (!p) { toast(`Item ${i + 1}: escolha o produto ou desmarque "Lançar"`, 'erro'); return false; }
+      if (!(q > 0)) { toast(`Item ${i + 1}: quantidade inválida`, 'erro'); return false; }
+      sel.push({ p, q, v: num(f.get('v' + i)), lote: f.get('l' + i) || '', val: f.get('val' + i) || '' });
+    }
+    if (!sel.length) { toast('Nenhum produto marcado para lançar', 'erro'); return false; }
+    if (tipo === 'devolucao') { const falta = sel.filter((x) => x.q > (x.p.qtd || 0)); if (falta.length && !confirm('Saldo menor que a devolução para: ' + falta.map((x) => x.p.nome).join(', ') + '. Lançar mesmo assim?')) return false; }
+    const b = writeBatch(db);
+    const fotoId = extra.fotoId || (foto ? salvarFoto(b, foto, { tipo, nf }) : '');
+    sel.forEach((it) => {
+      const mref = doc(collection(db, 'movimentos'));
+      b.set(mref, { tipo, produtoId: it.p.id, produtoNome: it.p.nome, unid: it.p.unid, qtd: it.q, data, fotoId, nf, fornecedor: forn, talhao: '', obs: 'Lido da foto e conferido',
+        ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '' } : {}), ...quem(), criadoEm: serverTimestamp() });
+      b.update(doc(db, 'produtos', it.p.id), { qtd: increment(tipo === 'entrada' ? it.q : -it.q), atualizadoEm: serverTimestamp() });
+      if (tipo === 'entrada' && (it.lote || it.val)) b.set(doc(collection(db, 'lotes')), { produtoId: it.p.id, produto: it.p.nome, lote: it.lote, validade: it.val, qtd: it.q, unid: it.p.unid, obs: nf ? 'NF ' + nf : '', ...quem(), criadoEm: serverTimestamp() });
+      if (fin && it.v > 0) {
+        if (tipo === 'entrada') b.set(doc(collection(db, 'notas')), { data, nf, fornecedor: forn, produtoId: it.p.id, produtoNome: it.p.nome, qtd: it.q, unid: it.p.unid, valorBruto: it.v, valorLiquido: it.v, valorUnit: it.v / it.q, vencimento: f.get('vencfat') || '', pago: false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
+        else notaDevolucao(b, { p: it.p, q: it.q, vd: it.v, nfDev: nf, nfOrig: f.get('nforig') || '', fornecedor: forn, data, movId: mref.id });
+      }
+    });
+    if (extra.pendenteId) b.delete(doc(db, 'pendentes', extra.pendenteId));
+    gravar(b, `${tipo === 'devolucao' ? 'Devolução' : 'Entrada'} lançada – ${sel.length} produto(s)`);
+  });
+  const mostra = () => { const dev = form.tipo.value === 'devolucao'; form.querySelectorAll('.so-entrada').forEach((x) => x.hidden = dev); form.querySelectorAll('.so-devol').forEach((x) => x.hidden = !dev); };
+  form.tipo.onchange = mostra; mostra();
+  const vf = form.querySelector('[data-ver-foto-lida]');
+  if (vf) vf.onclick = () => { const m = document.createElement('div'); m.className = 'modal visor'; m.innerHTML = `<div class="sheet"><div class="sheet-cab"><h3>Foto</h3><button class="x">✕</button></div><img src="${foto}" class="foto-grande"></div>`; document.body.appendChild(m); m.querySelector('.x').onclick = () => m.remove(); };
+  void fechar;
+}
+
+function revisarAplicacoes(lista, foto, extra) {
+  if (!lista.length) { toast('Não encontrei aplicações na foto. Tente outra foto ou lance digitado.', 'erro'); return; }
+  const comp = { fotoId: extra.fotoId || '', foto: extra.fotoId ? null : foto };
+  const acha = (nome) => { const t = S.talhoes.find((x) => x.nome.toLowerCase() === String(nome || '').toLowerCase().trim()); return t ? t.nome : (nome || ''); };
+  const abrir = (i) => {
+    if (i >= lista.length) { if (extra.pendenteId) apagarPendente(extra.pendenteId); return; }
+    const a = lista[i];
+    formAplicacao({ lido: true, comp, titulo: lista.length > 1 ? `Aplicação ${i + 1} de ${lista.length} (lida da foto)` : 'Aplicação lida da foto',
+      data: a.data, talhao: acha(a.talhao), area: Number(a.area) || 0, vazao: Number(a.vazao) || 0, operador: a.operador || '', obs: a.obs || '',
+      itens: (a.itens || []).map((x) => ({ produtoId: x.produtoId, dose: Number(x.dose) || 0, descricao: x.descricao })), depois: () => abrir(i + 1) });
+  };
+  abrir(0);
+}
+
+// ---------------- Início e fim da aplicação no talhão (foto com hora) ----------------
+function cardOperacoes() {
+  const and = S.oper.filter((o) => !o.fim);
+  const semLanc = podeLancar() ? S.oper.filter((o) => o.fim && !o.aplicacaoId && diasPara(o.fim.slice(0, 10)) >= -7) : [];
+  if (!and.length && !semLanc.length) return '';
+  return `<div class="card destaque"><h3>⏱️ Aplicações no talhão</h3>
+    ${and.map((o) => `<div class="linha"><span>▶️ ${esc(o.talhao)} · ${fmt(o.area, 1)} ha<small>Iniciada ${dataHoraBR(o.inicio)} · ${esc(o.operador || o.usuarioNome || '')}</small></span>${podeLancar() ? `<button class="mini" data-finalizar-op="${o.id}">⏹ finalizar</button>` : ''}</div>`).join('')}
+    ${semLanc.map((o) => `<div class="linha"><span>✅ ${esc(o.talhao)} · ${duracaoTxt(o.inicio, o.fim)}<small>Finalizada ${dataHoraBR(o.fim)} – falta lançar os produtos</small></span><button class="mini" data-lancar-op="${o.id}">lançar produtos</button></div>`).join('')}
+  </div>`;
+}
+function listaOperacoes() {
+  const os = S.oper.slice(0, 20);
+  if (!os.length) return '';
+  return `<div class="card"><h3>⏱️ Início e fim das aplicações</h3>
+    ${os.map((o) => `<div class="linha"><span>${o.fim ? (o.alerta ? '⚠️' : '✅') : '▶️'} ${esc(o.talhao)} · ${fmt(o.area, 1)} ha
+      <small>Início ${dataHoraBR(o.inicio)}${o.fim ? ` · Fim ${dataHoraBR(o.fim)} · <b>${duracaoTxt(o.inicio, o.fim)}</b>` : ' · em andamento'} · ${esc(o.operador || o.usuarioNome || '')}</small>
+      ${o.justificativa ? `<small>Motivo da demora: ${esc(o.justificativa)}</small>` : ''}${o.obsFim ? `<small>Obs.: ${esc(o.obsFim)}</small>` : ''}</span>
+      <span class="acoes">${o.fotoInicioId ? `<button class="mini" data-op-foto="${o.fotoInicioId}">📷 início</button>` : ''}${o.fotoFimId ? `<button class="mini" data-op-foto="${o.fotoFimId}">📷 fim</button>` : ''}
+      ${!o.fim && podeLancar() ? `<button class="mini" data-finalizar-op="${o.id}">⏹ finalizar</button>` : ''}${o.fim && !o.aplicacaoId && podeLancar() ? `<button class="mini" data-lancar-op="${o.id}">lançar produtos</button>` : ''}
+      ${isAdmin() ? `<button class="x" data-excluir-op="${o.id}">✕</button>` : ''}</span></div>`).join('')}
+  </div>`;
+}
+function blocoFotoCamera() {
+  return `<div class="foto-box"><div class="foto-btns"><label class="btn primario">📷 Tirar foto agora<input type="file" accept="image/*" capture="environment" data-foto hidden></label></div>
+    <img class="foto-prev" hidden alt=""><p class="hora-foto" hidden></p></div>`;
+}
+function ligarFotoHora(form, estado, aoTirar) {
+  form.querySelectorAll('[data-foto]').forEach((inp) => inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    estado.hora = agoraLocal();
+    try { estado.foto = await comprimirFoto(f); const im = form.querySelector('.foto-prev'); im.src = estado.foto; im.hidden = false;
+      const h = form.querySelector('.hora-foto'); h.hidden = false; h.innerHTML = `🕒 Hora registrada: <b>${dataHoraBR(estado.hora)}</b>`; aoTirar?.(); }
+    catch { toast('Não foi possível ler a foto', 'erro'); }
+  });
+}
+function iniciarOperacao() {
+  const estado = { foto: null, hora: '' };
+  const { form } = modal('▶️ Iniciar aplicação no talhão', `
+    <p class="cinza-txt">Tire a foto ao <b>entrar no talhão</b>. A hora é gravada sozinha.</p>
+    <label>Talhão<select name="talhao" required><option value="">Selecione...</option>${S.talhoes.map((t) => `<option value="${esc(t.nome)}" data-area="${t.area}">${esc(t.nome)} (${fmt(t.area, 1)} ha)</option>`).join('')}</select></label>
+    <div class="dupla"><label>Área (ha)<input name="area" inputmode="decimal" required></label><label>Máquina<select name="maquina"><option value="">–</option>${S.maquinas.map((m) => `<option>${esc(m.nome)}</option>`).join('')}</select></label></div>
+    <label>Operador<input name="operador" value="${esc(S.nomeUsuario || '')}"></label>
+    <label>Observação (opcional)<input name="obs" placeholder="Ex.: fungicida, vento fraco"></label>
+    ${blocoFotoCamera()}
+    <button class="btn primario largo">Registrar início</button>`, (f) => {
+    if (!f.get('talhao')) { toast('Escolha o talhão', 'erro'); return false; }
+    if (!estado.foto) { toast('Tire a foto de início', 'erro'); return false; }
+    const area = num(f.get('area'));
+    if (S.oper.some((o) => !o.fim && o.talhao === f.get('talhao')) && !confirm('Já existe uma aplicação em andamento neste talhão. Iniciar outra mesmo assim?')) return false;
+    const b = writeBatch(db);
+    const fotoInicioId = salvarFoto(b, estado.foto, { tipo: 'operacao-inicio', talhao: f.get('talhao') });
+    b.set(doc(collection(db, 'operacoes')), { talhao: f.get('talhao'), area: area > 0 ? area : 0, maquina: f.get('maquina') || '', operador: f.get('operador') || '', obsInicio: f.get('obs') || '',
+      inicio: estado.hora, inicioServidor: serverTimestamp(), fotoInicioId, fim: '', ...quem(), criadoEm: serverTimestamp() });
+    gravar(b, `Início registrado às ${estado.hora.slice(11, 16)}`);
+  });
+  form.talhao.onchange = () => { const o = form.talhao.selectedOptions[0]; if (o?.dataset.area) form.area.value = numBR(o.dataset.area); };
+  ligarFotoHora(form, estado);
+}
+function finalizarOperacao(id) {
+  const o = S.oper.find((x) => x.id === id); if (!o) return;
+  const estado = { foto: null, hora: '' };
+  const esperado = Math.max(1.5, (Number(o.area) || 0) / HA_POR_HORA * 2);
+  const { form } = modal('⏹ Finalizar aplicação', `
+    <p><b>${esc(o.talhao)}</b> · ${fmt(o.area, 1)} ha<br><small class="cinza-txt">Iniciada em ${dataHoraBR(o.inicio)}</small></p>
+    <p class="cinza-txt">Tire a foto ao <b>terminar o talhão</b>. A hora é gravada sozinha.</p>
+    ${blocoFotoCamera()}
+    <div class="alerta-demora" hidden><p class="aviso-ia">⚠️ <b>A aplicação demorou mais que o normal</b> para esta área (<span id="durTxt"></span>). Explique o motivo:</p>
+      <label>Por que demorou?<textarea name="justificativa" rows="2" placeholder="Ex.: choveu durante a aplicação e terminei no dia seguinte"></textarea></label></div>
+    <label>Observação (opcional)<input name="obs"></label>
+    <button class="btn primario largo">Registrar fim</button>`, (f) => {
+    if (!estado.foto) { toast('Tire a foto de fim', 'erro'); return false; }
+    const h = horasEntre(o.inicio, estado.hora);
+    const alerta = h > esperado || estado.hora.slice(0, 10) !== o.inicio.slice(0, 10);
+    const just = (f.get('justificativa') || '').trim();
+    if (alerta && just.length < 5) { toast('Explique o motivo da demora', 'erro'); return false; }
+    const b = writeBatch(db);
+    const fotoFimId = salvarFoto(b, estado.foto, { tipo: 'operacao-fim', talhao: o.talhao });
+    b.update(doc(db, 'operacoes', id), { fim: estado.hora, fimServidor: serverTimestamp(), fotoFimId, horas: Math.round(h * 100) / 100, alerta, justificativa: just, obsFim: f.get('obs') || '', finalizadoPor: S.nomeUsuario || '' });
+    gravar(b, `Fim registrado – ${duracaoTxt(o.inicio, estado.hora)}`);
+    if (podeLancar()) setTimeout(() => { if (confirm('Lançar agora os produtos aplicados neste talhão (baixa no estoque)?')) lancarDaOperacao(id, { fim: estado.hora, justificativa: just }); }, 500);
+  });
+  ligarFotoHora(form, estado, () => {
+    const h = horasEntre(o.inicio, estado.hora);
+    const alerta = h > esperado || estado.hora.slice(0, 10) !== o.inicio.slice(0, 10);
+    form.querySelector('.alerta-demora').hidden = !alerta;
+    form.querySelector('#durTxt').textContent = duracaoTxt(o.inicio, estado.hora) + (estado.hora.slice(0, 10) !== o.inicio.slice(0, 10) ? ', terminou em outro dia' : '');
+  });
+}
+function lancarDaOperacao(id, novo = {}) {
+  const o0 = S.oper.find((x) => x.id === id); if (!o0) return;
+  const o = { ...o0, ...novo };
+  const obs = [`Início ${dataHoraBR(o.inicio)}`, o.fim ? `fim ${dataHoraBR(o.fim)} (${duracaoTxt(o.inicio, o.fim)})` : '', o.justificativa ? 'motivo: ' + o.justificativa : '', o.obsInicio].filter(Boolean).join(' · ');
+  formAplicacao({ titulo: 'Produtos aplicados – ' + o.talhao, operacaoId: id, data: o.inicio.slice(0, 10), talhao: o.talhao, area: Number(o.area) || 0, maquina: o.maquina, operador: o.operador, obs, itens: [] });
+}
+function excluirOperacao(id) {
+  const o = S.oper.find((x) => x.id === id); if (!o || !isAdmin() || !confirm(`Excluir o registro de início/fim do ${o.talhao}? (o estoque não muda)`)) return;
+  const b = writeBatch(db); b.delete(doc(db, 'operacoes', id));
+  [o.fotoInicioId, o.fotoFimId].filter(Boolean).forEach((f) => b.delete(doc(db, 'fotos', f)));
+  gravar(b, 'Registro excluído');
 }
 
 function formCombustivel(tipo) {
@@ -947,7 +1232,13 @@ function ligarEventos() {
   $app.querySelectorAll('[data-seg]').forEach((b) => b.onclick = () => { S.filtroSeg = b.dataset.seg; render(); });
   $app.querySelectorAll('[data-prod]').forEach((b) => b.onclick = () => detalheProduto(b.dataset.prod));
   $app.querySelectorAll('#conteudo [data-mov]').forEach((b) => b.onclick = () => detalheMov(b.dataset.mov));
-  $app.querySelectorAll('[data-pend-lancar]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendLancar); if (p) formMovimento(p.tipo, '', p); });
+  $app.querySelectorAll('[data-pend-lancar]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendLancar); if (!p) return;
+    if (p.tipo === 'aplicacao') formAplicacao({ comp: { fotoId: p.fotoId }, itens: [], depois: () => apagarPendente(p.id) }); else formMovimento(p.tipo === 'nota' ? 'entrada' : p.tipo, '', p); });
+  $app.querySelectorAll('[data-pend-ler]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendLer); if (p) lerPendente(p); });
+  $app.querySelectorAll('[data-finalizar-op]').forEach((b) => b.onclick = () => finalizarOperacao(b.dataset.finalizarOp));
+  $app.querySelectorAll('[data-lancar-op]').forEach((b) => b.onclick = () => lancarDaOperacao(b.dataset.lancarOp));
+  $app.querySelectorAll('[data-op-foto]').forEach((b) => b.onclick = () => verFoto(b.dataset.opFoto, 'Foto da operação'));
+  $app.querySelectorAll('[data-excluir-op]').forEach((b) => b.onclick = () => excluirOperacao(b.dataset.excluirOp));
   $app.querySelectorAll('[data-pend-foto]').forEach((b) => b.onclick = () => verFoto(b.dataset.pendFoto, 'Foto enviada'));
   $app.querySelectorAll('[data-pend-descartar]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendDescartar); if (!p || !confirm('Descartar esta foto sem lançar?')) return; const bt = writeBatch(db); bt.delete(doc(db, 'pendentes', p.id)); if (p.fotoId) bt.delete(doc(db, 'fotos', p.fotoId)); gravar(bt, 'Descartado'); });
   $app.querySelectorAll('[data-excluir-aplic]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); excluirAplic(b.dataset.excluirAplic); });
@@ -972,7 +1263,7 @@ function ligarEventos() {
   const btTxt = $app.querySelector('[data-importar-texto]');
   if (btTxt) btTxt.onclick = (e) => { e.stopPropagation(); const t = $app.querySelector('#txtNotas').value.trim(); if (!t) return toast('Cole o conteúdo do arquivo primeiro', 'erro'); importarNotasTexto(t); };
   const acoes = {
-    'importar': importar, 'nova-aplicacao': formAplicacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'), 'nova-devolucao': () => formMovimento('devolucao'),
+    'importar': importar, 'nova-aplicacao': () => formAplicacao(), 'ler-foto': () => leitorFoto(), 'iniciar-operacao': iniciarOperacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'), 'nova-devolucao': () => formMovimento('devolucao'),
     'abastecer': () => formCombustivel('abastecimento'), 'entrada-diesel': () => formCombustivel('entrada'), 'config-tanque': formTanque,
     'atualizar': baixarAtualizacao, 'checar-versao': () => checarAtualizacao(true),
     'novo-produto': () => formProduto(), 'novo-lote': formLote, 'sair': () => confirm('Sair do aplicativo?') && signOut(auth)

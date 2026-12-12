@@ -64,6 +64,11 @@ service cloud.firestore {
       allow create: if lanca();
       allow delete: if admin();
     }
+    match /operacoes/{id} {
+      allow read: if consulta();
+      allow create, update: if lanca();
+      allow delete: if admin();
+    }
     match /pendentes/{id} {
       allow read: if consulta();
       allow create, delete: if lanca();
