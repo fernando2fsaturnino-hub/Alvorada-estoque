@@ -374,7 +374,7 @@ function telaVencimentos() {
   const ls = [...S.lotes].sort((a, b) => (a.validade || '9999').localeCompare(b.validade || '9999'));
   const susp = podeCorrigir() ? lotesSuspeitos() : new Set();
   const orf = new Set(podeCorrigir() ? orfaos().lotes.map((l) => l.id) : []);
-  return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Lotes e validades</h2>${susp.size || orf.size ? '<div class="card info"><p>⚠️ Lotes marcados como <b>possível sobra</b> podem ter ficado de lançamentos apagados (a mesma NF tem mais lotes do que entradas). Confira e apague no ✕ o que estiver errado.</p></div>' : ''}
+  return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Lotes e validades</h2>${orf.size ? `<div class="card destaque"><p>⚠️ <b>${orf.size} lote(s)</b> ficaram de lançamentos já excluídos e ainda aparecem nas validades.</p><button class="btn" data-acao="limpar-orfaos">Apagar sobras</button></div>` : ''}${susp.size ? '<div class="card info"><p>Lotes marcados como <b>possível sobra</b>: a mesma NF tem mais lotes do que entradas. Confira e apague no ✕ o que estiver errado.</p></div>' : ''}
     ${podeLancar() ? '<button class="btn mini-btn" data-acao="novo-lote">+ Registrar lote</button>' : ''}
     <div class="lista">${ls.map((l) => { const s = situacaoLote(l.validade); return `<div class="item"><div><b>${esc(l.produto)}</b>${susp.has(l.id) || orf.has(l.id) ? ' <span class="tag amarelo">possível sobra</span>' : ''}<small>Lote ${esc(l.lote || '–')} · ${fmt(l.qtd)} ${esc(l.unid || '')}${l.obs ? ' · ' + esc(l.obs) : ''}</small></div><div class="dir"><span class="tag ${s.cls}">${s.txt}</span><small>${dataBR(l.validade)}</small>${podeCorrigir() ? `<button class="x" data-excluir-lote="${l.id}">✕</button>` : ''}</div></div>`; }).join('') || '<div class="vazio">Nenhum lote.</div>'}</div>`;
 }
@@ -1440,13 +1440,22 @@ function detalheProduto(id) {
 
 // ---------------- Exclusões (admin) com estorno ----------------
 // ---------------- Correção de lançamentos ----------------
-// lotes criados por uma entrada (os novos guardam o movimentoId; os antigos são achados pela NF, produto e quantidade)
-function lotesDoMov(mv) {
+// lotes criados por uma entrada. Os novos guardam o movimentoId; os antigos (antes desta versão) são achados
+// pelo produto e pela NF (ou, sem NF, pela quantidade). Se sobrar mais lote antigo do que entrada igual, os excedentes
+// também contam como deste lançamento – assim o "Excluir" não deixa lote para trás.
+const chaveLote = (l) => (/^NF /.test(l.obs || '') ? l.obs : '');
+const chaveMov = (m) => (m.nf ? 'NF ' + m.nf : '');
+function lotesDoMov(mv, paraExcluir = false) {
   const novos = S.lotes.filter((l) => l.movimentoId === mv.id);
-  if (novos.length || !mv.nf) return novos;
-  const iguais = S.movs.filter((o) => o.tipo === 'entrada' && o.produtoId === mv.produtoId && o.nf === mv.nf);
-  if (iguais.length !== 1) return []; // mais de uma entrada igual: não dá para saber qual lote é de qual
-  return S.lotes.filter((l) => !l.movimentoId && l.produtoId === mv.produtoId && l.obs === 'NF ' + mv.nf);
+  const k = chaveMov(mv);
+  let antigos = S.lotes.filter((l) => !l.movimentoId && l.produtoId === mv.produtoId && chaveLote(l) === k);
+  if (!k) antigos = antigos.filter((l) => Number(l.qtd) === Number(mv.qtd) || /estoque inicial/i.test(mv.obs || ''));
+  const outras = S.movs.filter((o) => o.id !== mv.id && o.tipo === 'entrada' && o.produtoId === mv.produtoId && chaveMov(o) === k
+    && !S.lotes.some((l) => l.movimentoId === o.id)).length;
+  if (!paraExcluir) return novos.length ? novos : (outras === 0 ? antigos : []);
+  // excluindo: leva os antigos que ficariam sem entrada correspondente (os sem lote/validade e de mesma quantidade primeiro)
+  const ordem = [...antigos].sort((a, b) => (Number(b.qtd) === Number(mv.qtd)) - (Number(a.qtd) === Number(mv.qtd)) || (!b.lote) - (!a.lote));
+  return [...novos, ...ordem.slice(0, Math.max(0, antigos.length - outras))];
 }
 // confere a validade digitada: igual ou anterior à data da nota quase sempre é erro do calendário do celular
 function validadeOk(val, data, nome) {
@@ -1501,7 +1510,8 @@ function orfaos() {
   if (S.movs.length >= 800) return { notas: [], lotes: [] }; // histórico não está todo carregado: não arrisca
   const ids = new Set(S.movs.map((m) => m.id));
   const notas = (S.notas || []).filter((n) => n.movimentoId && !n.combustivelId && !ids.has(n.movimentoId));
-  const lotes = S.lotes.filter((l) => l.movimentoId && !ids.has(l.movimentoId));
+  const temEntrada = (l) => S.movs.some((m) => m.tipo === 'entrada' && m.produtoId === l.produtoId && (chaveLote(l) ? chaveMov(m) === chaveLote(l) : true));
+  const lotes = S.lotes.filter((l) => (l.movimentoId ? !ids.has(l.movimentoId) : (!prodPorId(l.produtoId) || !temEntrada(l))));
   return { notas, lotes };
 }
 // lotes antigos (sem ligação) com mais registros do que entradas da mesma NF e produto: provável sobra de lançamento excluído
@@ -1533,7 +1543,9 @@ async function excluirMov(id, ok = false) {
   const b = writeBatch(db);
   b.delete(doc(db, 'movimentos', id));
   if (S.fin) S.notas.filter((n) => n.movimentoId === id).forEach((n) => b.delete(doc(db, 'notas', n.id)));
-  if (mv.tipo === 'entrada') lotesDoMov(mv).forEach((l) => b.delete(doc(db, 'lotes', l.id)));
+  if (mv.tipo === 'entrada') lotesDoMov(mv, true).forEach((l) => b.delete(doc(db, 'lotes', l.id)));
+  if (mv.tipo === 'entrada' && S.fin && mv.nf && !S.movs.some((o) => o.id !== id && o.tipo === 'entrada' && o.produtoId === mv.produtoId && o.nf === mv.nf))
+    S.notas.filter((n) => !n.movimentoId && !n.tipo && n.produtoId === mv.produtoId && n.nf === mv.nf && n.data === mv.data).forEach((n) => b.delete(doc(db, 'notas', n.id)));
   if (prodPorId(mv.produtoId)) b.update(doc(db, 'produtos', mv.produtoId), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
   gravar(b, 'Lançamento excluído e estoque corrigido');
 }
