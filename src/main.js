@@ -265,26 +265,56 @@ function telaInicio() {
   const ult = S.movs.slice(0, 6);
   const t = S.tanque;
   const pct = t && t.capacidade ? Math.max(0, Math.min(100, (t.saldo / t.capacidade) * 100)) : null;
+  const vence30 = al.filter((l) => { const d = diasPara(l.validade); return d >= 0 && d <= 30; }).length;
+  const fung = (S.alertasFung || []).filter((a) => a.ativo).length;
+  const hora = new Date().getHours();
+  const saud = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
+  const primeiro = esc(String(S.nomeUsuario || '').split(' ')[0]);
+  const dataExt = (d => d.charAt(0).toUpperCase() + d.slice(1))(new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  const resumo = [
+    fung ? `<button class="res alerta" data-rolar="alertas-fung"><b>${fung}</b><span>fungicida${fung > 1 ? 's' : ''} perto do vencimento</span></button>` : '',
+    venc ? `<button class="res alerta" data-ir="vencimentos"><b>${venc}</b><span>lote${venc > 1 ? 's' : ''} vencido${venc > 1 ? 's' : ''}</span></button>` : '',
+    vence30 ? `<button class="res aviso" data-ir="vencimentos"><b>${vence30}</b><span>vence${vence30 > 1 ? 'm' : ''} em até 30 dias</span></button>` : '',
+    S.pend.length ? `<button class="res aviso" data-rolar="pend-foto"><b>${S.pend.length}</b><span>foto${S.pend.length > 1 ? 's' : ''} aguardando</span></button>` : '',
+    (S.solic || []).length && podeCorrigir() ? `<button class="res aviso" data-rolar="solic"><b>${S.solic.length}</b><span>pedido${S.solic.length > 1 ? 's' : ''} para aprovar</span></button>` : ''
+  ].filter(Boolean);
+  const tile = (acao, ic, txt, cor, attr = 'data-acao') => `<button class="tile ${cor}" ${attr}="${acao}"><span class="tile-ic">${ic}</span><span class="tile-txt">${txt}</span></button>`;
   return `
+    <section class="ola">
+      <div><h2>${saud}${primeiro ? ', ' + primeiro : ''}!</h2><small>${esc(dataExt)}</small></div>
+    </section>
+    <div class="painel-dia">
+      ${resumo.length ? resumo.join('') : '<div class="res ok"><b>✓</b><span>Tudo em dia, nenhum alerta agora</span></div>'}
+    </div>
+    ${podeLancar() ? `<h4 class="titulo-sec">O que você vai fazer?</h4>
+    <div class="tiles">
+      ${tile('ler-foto', '📷', 'Lançar por foto', 'destaque')}
+      ${tile('iniciar-operacao', '▶️', 'Iniciar aplicação', 'verde')}
+      ${tile('nova-entrada', '📥', 'Entrada de nota', 'azul')}
+      ${tile('nova-saida', '📤', 'Saída de produto', 'laranja')}
+      ${tile('abastecer', '⛽', 'Abastecer máquina', 'amarelo')}
+      ${tile('nova-aplicacao', '🚜', 'Registrar aplicação', 'verde')}
+      ${tile('nova-devolucao', '↩️', 'Devolução / venda', 'cinza')}
+    </div>` : ''}
+    <h4 class="titulo-sec">Consultar</h4>
+    <div class="tiles mini-tiles">
+      ${tile('estoque', '📦', 'Estoque', 'claro', 'data-ir')}
+      ${tile('aplicacoes', '🧪', 'Aplicações', 'claro', 'data-ir')}
+      ${tile('combustivel', '⛽', 'Diesel', 'claro', 'data-ir')}
+      ${tile('vencimentos', '📅', 'Validades', 'claro', 'data-ir')}
+      ${tile('relatorios', '📊', 'Relatórios', 'claro', 'data-ir')}
+      ${podeVerValores() ? tile('valores', '💰', 'Valores', 'claro', 'data-ir') : tile('historico', '📜', 'Histórico', 'claro', 'data-ir')}
+    </div>
     <div class="kpis">
       <div class="kpi"><b>${S.produtos.filter((p) => (p.qtd || 0) > 0).length}</b><span>produtos com saldo</span></div>
       <div class="kpi"><b>${fmt(L, 0)}</b><span>litros em estoque</span></div>
       <div class="kpi"><b>${fmt(K, 0)}</b><span>kg em estoque</span></div>
       <div class="kpi ${venc ? 'alerta' : ''}" data-ir="vencimentos"><b>${venc}</b><span>lotes vencidos</span></div>
     </div>
-    ${podeLancar() ? `<div class="atalhos">
-      <button class="btn primario" data-acao="ler-foto">🤖 Lançar por foto</button>
-      <button class="btn primario" data-acao="iniciar-operacao">▶️ Iniciar aplicação no talhão</button>
-      <button class="btn" data-acao="nova-aplicacao">🚜 Nova aplicação</button>
-      <button class="btn" data-acao="nova-saida">➖ Saída de produto</button>
-      <button class="btn" data-acao="nova-entrada">➕ Entrada (NF)</button>
-      <button class="btn" data-acao="nova-devolucao">↩️ Devolução / venda</button>
-      <button class="btn" data-acao="abastecer">⛽ Abastecer máquina</button>
-    </div>` : ''}
     ${cardAlertasFungicida()}
     ${cardSolicitacoes()}
     ${cardOperacoes()}
-    ${S.pend.length ? `<div class="card destaque"><h3>📷 Lançamentos por foto aguardando (${S.pend.length})</h3>
+    ${S.pend.length ? `<div class="card destaque" id="pend-foto"><h3>📷 Lançamentos por foto aguardando (${S.pend.length})</h3>
       ${S.pend.map((p) => `<div class="linha"><span>${({ entrada: 'Entrada', devolucao: 'Devolução', nota: 'Nota fiscal', aplicacao: 'Caderno de aplicação' })[p.tipo] || 'Saída'} · ${dataBR(p.data)}<small>${esc(p.nota || 'sem observação')} · ${esc(p.usuarioNome || '')}</small></span>
         <span class="acoes"><button class="mini" data-pend-foto="${p.fotoId}">ver</button>${podeLancar() && p.tipo !== 'saida' ? `<button class="mini" data-pend-ler="${p.id}">🤖 ler</button>` : ''}${podeLancar() ? `<button class="mini" data-pend-lancar="${p.id}">lançar</button>` : ''}${isAdmin() ? `<button class="x" data-pend-descartar="${p.id}">✕</button>` : ''}</span></div>`).join('')}</div>` : ''}
     ${t ? `<div class="card"><h3>Tanque de diesel</h3><div class="barra"><div style="width:${pct ?? 0}%"></div></div>
@@ -1574,7 +1604,7 @@ function cardAlertasFungicida() {
   const ativos = (S.alertasFung || []).filter((a) => a.ativo);
   const precisaAtivar = !ehApp() && 'Notification' in window && Notification.permission === 'default';
   if (!ativos.length && !precisaAtivar && !iosNaoInstalado()) return '';
-  return `<div class="card destaque"><h3>🧪 Alertas de fungicida</h3>
+  return `<div class="card destaque" id="alertas-fung"><h3>🧪 Alertas de fungicida</h3>
     ${ativos.map((a) => `<div class="linha"><span>${esc(a.talhao)} · ${esc(a.produtos.join(', '))}<small>aplicado em ${dataBR(a.data)} · vence em ${dataBR(a.vencimento)}</small></span></div>`).join('')}
     ${precisaAtivar ? '<button class="btn primario" data-acao="ativar-alertas">🔔 Ativar alertas no celular</button>' : ''}
     ${iosNaoInstalado() ? '<p class="aviso-ia">No iPhone, toque em Compartilhar › Adicionar à Tela de Início e abra o app por lá para receber os alertas.</p>' : ''}
@@ -1667,7 +1697,7 @@ async function sincronizarAlertas() {
 
 function cardSolicitacoes() {
   if (!podeCorrigir() || !S.solic.length) return '';
-  return `<div class="card destaque"><h3>🗑️ Pedidos de correção ou exclusão (${S.solic.length})</h3>
+  return `<div class="card destaque" id="solic"><h3>🗑️ Pedidos de correção ou exclusão (${S.solic.length})</h3>
     ${S.solic.map((x) => `<div class="linha"><span>${esc(x.descricao || '')}<small>Pedido por ${esc(x.usuarioNome || '')} · motivo: ${esc(x.motivo || '')}</small></span>
       <span class="acoes"><button class="mini perigo" data-aprovar-exc="${x.id}">aprovar</button><button class="mini" data-recusar-exc="${x.id}">recusar</button></span></div>`).join('')}</div>`;
 }
@@ -1723,6 +1753,7 @@ async function importar() {
 function ligarEventos() {
   $app.querySelectorAll('[data-aba]').forEach((b) => b.onclick = () => irPara(b.dataset.aba));
   $app.querySelectorAll('[data-ir]').forEach((b) => b.onclick = () => irPara(b.dataset.ir));
+  $app.querySelectorAll('[data-rolar]').forEach((b) => b.onclick = () => document.getElementById(b.dataset.rolar)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   const fRel = $app.querySelector('#fRel');
   if (fRel) {
     fRel.onchange = () => { const f = new FormData(fRel); REL.tipo = f.get('tipo'); if (f.get('de') !== null) REL.de = f.get('de'); if (f.get('ate') !== null) REL.ate = f.get('ate'); REL.talhao = f.get('talhao') || ''; render(); };
