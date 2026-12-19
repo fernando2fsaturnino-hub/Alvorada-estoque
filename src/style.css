@@ -199,3 +199,10 @@ label.check input { width: auto; }
 .tiles.mini-tiles { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 .tile.claro { background: #fff; color: var(--texto); min-height: 82px; padding: 12px 10px; align-items: center; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.07); }
 .tile.claro .tile-ic { font-size: 28px; } .tile.claro .tile-txt { font-size: 13px; font-weight: 600; }
+/* Opções do relatório financeiro */
+.rot-op { margin: 14px 0 6px; font-size: 13px; color: var(--cinza); }
+.opcoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.opcao { border: 2px solid var(--borda); background: #fff; border-radius: 12px; padding: 12px 10px; text-align: left; font: inherit; color: var(--texto); }
+.opcao b { display: block; font-size: 15px; } .opcao small { display: block; color: var(--cinza); font-size: 12px; margin-top: 2px; }
+.opcao.ativa { border-color: var(--verde2); background: #eef7e8; }
+.chips.quebra { flex-wrap: wrap; overflow: visible; padding: 2px 0; }

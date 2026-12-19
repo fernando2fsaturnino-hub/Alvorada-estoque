@@ -419,11 +419,25 @@ function telaHistorico() {
     ${true ? '<small class="cinza-txt">Toque em uma movimentação para ver os detalhes, a foto ou excluir.</small>' : ''}`;
 }
 // ---------------- Relatórios ----------------
-const REL = { tipo: 'estoque', de: '', ate: '', talhao: '' };
+const REL = { tipo: 'estoque', de: '', ate: '', talhao: '', base: 'venc', situ: 'todas' };
 const TIPOS_REL = () => [
   ['estoque', '📦 Estoque atual'], ['movimentos', '🔄 Entradas e saídas'], ['aplicacoes', '🚜 Aplicações por talhão'],
   ['operacoes', '⏱️ Início e fim das aplicações'], ['diesel', '⛽ Diesel'], ['lotes', '📅 Lotes e validades'], ...(podeVerValores() ? [['valores', '💰 Valores e vencimentos']] : [])
 ];
+const isoData = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
+function PERIODOS_REL() {
+  const h = new Date(); const y = h.getFullYear(); const m = h.getMonth();
+  const safraIni = m >= 6 ? y : y - 1;
+  return [
+    ['mes', 'Este mês', isoData(new Date(y, m, 1)), isoData(new Date(y, m + 1, 0))],
+    ['prox', 'Próximo mês', isoData(new Date(y, m + 1, 1)), isoData(new Date(y, m + 2, 0))],
+    ['ant', 'Mês passado', isoData(new Date(y, m - 1, 1)), isoData(new Date(y, m, 0))],
+    ['ano', `Ano ${y}`, `${y}-01-01`, `${y}-12-31`],
+    ['anoant', `Ano ${y - 1}`, `${y - 1}-01-01`, `${y - 1}-12-31`],
+    ['safra', `Safra ${String(safraIni).slice(2)}/${String(safraIni + 1).slice(2)}`, `${safraIni}-07-01`, `${safraIni + 1}-06-30`]
+  ];
+}
+const periodoAtivo = () => (PERIODOS_REL().find(([, , de, ate]) => de === REL.de && ate === REL.ate) || [''])[0];
 function telaRelatorios() {
   if (!REL.ate) { REL.ate = hoje(); const d = new Date(); d.setDate(d.getDate() - 30); REL.de = d.toISOString().slice(0, 10); }
   if (!TIPOS_REL().some(([k]) => k === REL.tipo)) REL.tipo = 'estoque';
@@ -431,7 +445,13 @@ function telaRelatorios() {
   return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Relatórios</h2>
     <div class="card"><form id="fRel">
       <label>Relatório<select name="tipo">${TIPOS_REL().map(([k, t]) => `<option value="${k}" ${REL.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      ${periodo ? `<div class="dupla"><label>${REL.tipo === 'valores' ? 'Vencimento de' : 'De'}<input type="date" name="de" value="${REL.de}"></label><label>${REL.tipo === 'valores' ? 'Vencimento até' : 'Até'}<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
+      ${REL.tipo === 'valores' ? `<p class="rot-op">Buscar as notas pela data de:</p>
+        <div class="opcoes">${[['venc', '📅 Vencimento', 'o que vence no período'], ['entrada', '📥 Entrada', 'o que entrou no período']].map(([k, t, d]) => `<button type="button" class="opcao ${REL.base === k ? 'ativa' : ''}" data-rel-base="${k}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
+        <p class="rot-op">Período:</p>
+        <div class="chips quebra">${PERIODOS_REL().map(([k, t]) => `<button type="button" class="chip ${periodoAtivo() === k ? 'ativo' : ''}" data-rel-per="${k}">${t}</button>`).join('')}</div>
+        <p class="rot-op">Situação:</p>
+        <div class="chips quebra">${[['todas', 'Todas'], ['aberto', 'Em aberto'], ['pago', 'Pagas']].map(([k, t]) => `<button type="button" class="chip ${REL.situ === k ? 'ativo' : ''}" data-rel-situ="${k}">${t}</button>`).join('')}</div>` : ''}
+      ${periodo ? `<div class="dupla"><label>${REL.tipo === 'valores' ? (REL.base === 'venc' ? 'Vencimento de' : 'Entrada de') : 'De'}<input type="date" name="de" value="${REL.de}"></label><label>${REL.tipo === 'valores' ? (REL.base === 'venc' ? 'Vencimento até' : 'Entrada até') : 'Até'}<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
       ${REL.tipo === 'aplicacoes' || REL.tipo === 'operacoes' ? `<label>Talhão<select name="talhao"><option value="">Todos</option>${S.talhoes.map((t) => `<option ${REL.talhao === t.nome ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></label>` : ''}
       <div class="atalhos dois"><button type="button" class="btn primario" data-rel="pdf">📄 Gerar PDF</button><button type="button" class="btn" data-rel="csv">📊 Gerar Excel (CSV)</button></div>
     </form>
@@ -498,14 +518,22 @@ function montarRelatorio() {
       linhas: ls.map((l) => ({ p: l.produto, l: l.lote, v: dataBR(l.validade), s: situacaoLote(l.validade).txt, q: Number(l.qtd || 0), u: l.unid, o: l.obs })) };
   }
   if (t === 'valores' && podeVerValores()) {
-    const ns = S.notas.filter((n) => noPer(n.vencimento || n.data)).sort((a, b) => (a.vencimento || a.data || '').localeCompare(b.vencimento || b.data || ''));
+    const pelaVenc = REL.base !== 'entrada';
+    const dRef = (n) => pelaVenc ? (n.vencimento || n.data) : n.data;
+    const ns = S.notas.filter((n) => noPer(dRef(n)) && (REL.situ === 'todas' || (REL.situ === 'pago' ? n.pago : !n.pago))).sort((a, b) => (dRef(a) || '').localeCompare(dRef(b) || ''));
+    const porNota = {}; ns.forEach((n) => { const k = (n.nf || 's/n') + '|' + (n.fornecedor || ''); const g = porNota[k] || (porNota[k] = { nf: n.nf || 's/n', f: n.fornecedor, d: n.data, v: n.vencimento, itens: 0, vl: 0, ab: 0 }); g.itens++; g.vl += Number(n.valorLiquido || 0); if (!n.pago) g.ab += Number(n.valorLiquido || 0); if ((n.vencimento || '') < (g.v || '9999')) g.v = n.vencimento; });
+    const porForn = {}; ns.forEach((n) => { const k = n.fornecedor || 'Sem fornecedor'; const g = porForn[k] || (porForn[k] = { f: k, notas: new Set(), vl: 0, ab: 0 }); g.notas.add(n.nf || 's/n'); g.vl += Number(n.valorLiquido || 0); if (!n.pago) g.ab += Number(n.valorLiquido || 0); });
     const est = S.produtos.filter((p) => (p.qtd || 0) > 0).map((p) => { const cu = custoUnit(p.id); return { nome: p.nome, saldo: Number(p.qtd), unid: p.unid, cu, valor: cu ? cu * p.qtd : null }; });
     const tl = ns.reduce((a, n) => a + Number(n.valorLiquido || 0), 0); const ab = ns.filter((n) => !n.pago).reduce((a, n) => a + Number(n.valorLiquido || 0), 0);
-    return { titulo: 'Valores e vencimentos', subtitulo: per + ' (pela data de vencimento) · CONFIDENCIAL',
-      colunas: [{ t: 'Emissão', k: 'd' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'f' }, { t: 'Produto', k: 'p' }, { t: 'Qtd.', k: 'q', num: 1, casas: 2 }, { t: 'Unid.', k: 'u' }, { t: 'Valor bruto', k: 'vb', num: 1 }, { t: 'Valor líquido', k: 'vl', num: 1 }, { t: 'Vencimento', k: 'v' }, { t: 'Situação', k: 's' }],
+    return { titulo: 'Valores e vencimentos', subtitulo: per + (pelaVenc ? ' (pela data de vencimento)' : ' (pela data de entrada da nota)') + (REL.situ === 'aberto' ? ' · só em aberto' : REL.situ === 'pago' ? ' · só pagas' : '') + ' · CONFIDENCIAL',
+      colunas: [{ t: 'Entrada', k: 'd' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'f' }, { t: 'Produto', k: 'p' }, { t: 'Qtd.', k: 'q', num: 1, casas: 2 }, { t: 'Unid.', k: 'u' }, { t: 'Valor bruto', k: 'vb', num: 1 }, { t: 'Valor líquido', k: 'vl', num: 1 }, { t: 'Vencimento', k: 'v' }, { t: 'Situação', k: 's' }],
       linhas: ns.map((n) => ({ d: dataBR(n.data), nf: n.nf, f: n.fornecedor, p: n.produtoNome, q: Number(n.qtd || 0), u: n.unid, vb: Number(n.valorBruto || 0), vl: Number(n.valorLiquido || 0), v: dataBR(n.vencimento), s: n.pago ? 'Pago' : 'Em aberto' })),
-      totais: [['Total líquido das notas', reais(tl)], ['Em aberto', reais(ab)], ['Valor do estoque atual', reais(est.reduce((a, x) => a + (x.valor || 0), 0))]],
-      resumo: { titulo: 'Valor do estoque atual (R$)', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Saldo', k: 'saldo', num: 1 }, { t: 'Unid.', k: 'unid' }, { t: 'R$/unid.', k: 'cu', num: 1 }, { t: 'Valor (R$)', k: 'valor', num: 1 }], linhas: est.sort((a, b) => (b.valor || 0) - (a.valor || 0)) } };
+      totais: [['Notas fiscais', String(Object.keys(porNota).length)], ['Total líquido das notas', reais(tl)], ['Em aberto', reais(ab)], ['Pago', reais(tl - ab)], ['Valor do estoque atual', reais(est.reduce((a, x) => a + (x.valor || 0), 0))]],
+      resumos: [
+        { titulo: 'Resumo por nota fiscal', colunas: [{ t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'f' }, { t: 'Entrada', k: 'd' }, { t: 'Vencimento', k: 'v' }, { t: 'Itens', k: 'itens', num: 1, casas: 0 }, { t: 'Total (R$)', k: 'vl', num: 1 }, { t: 'Em aberto (R$)', k: 'ab', num: 1 }], linhas: Object.values(porNota).sort((a, b) => ((pelaVenc ? a.v : a.d) || '').localeCompare((pelaVenc ? b.v : b.d) || '')).map((g) => ({ ...g, d: dataBR(g.d), v: dataBR(g.v) })) },
+        { titulo: 'Resumo por fornecedor', colunas: [{ t: 'Fornecedor', k: 'f' }, { t: 'Notas', k: 'n', num: 1, casas: 0 }, { t: 'Total (R$)', k: 'vl', num: 1 }, { t: 'Em aberto (R$)', k: 'ab', num: 1 }], linhas: Object.values(porForn).sort((a, b) => b.vl - a.vl).map((g) => ({ f: g.f, n: g.notas.size, vl: g.vl, ab: g.ab })) },
+        { titulo: 'Valor do estoque atual (R$)', colunas: [{ t: 'Produto', k: 'nome' }, { t: 'Saldo', k: 'saldo', num: 1 }, { t: 'Unid.', k: 'unid' }, { t: 'R$/unid.', k: 'cu', num: 1 }, { t: 'Valor (R$)', k: 'valor', num: 1 }], linhas: est.sort((a, b) => (b.valor || 0) - (a.valor || 0)) }
+      ] };
   }
   return null;
 }
@@ -1758,6 +1786,9 @@ function ligarEventos() {
   if (fRel) {
     fRel.onchange = () => { const f = new FormData(fRel); REL.tipo = f.get('tipo'); if (f.get('de') !== null) REL.de = f.get('de'); if (f.get('ate') !== null) REL.ate = f.get('ate'); REL.talhao = f.get('talhao') || ''; render(); };
     fRel.querySelectorAll('[data-rel]').forEach((b) => b.onclick = () => gerarRelatorio(b.dataset.rel));
+    fRel.querySelectorAll('[data-rel-base]').forEach((b) => b.onclick = () => { REL.base = b.dataset.relBase; render(); });
+    fRel.querySelectorAll('[data-rel-situ]').forEach((b) => b.onclick = () => { REL.situ = b.dataset.relSitu; render(); });
+    fRel.querySelectorAll('[data-rel-per]').forEach((b) => b.onclick = () => { const p = PERIODOS_REL().find(([k]) => k === b.dataset.relPer); if (p) { REL.de = p[2]; REL.ate = p[3]; render(); } });
   }
   $app.querySelectorAll('[data-seg]').forEach((b) => b.onclick = () => { S.filtroSeg = b.dataset.seg; render(); });
   $app.querySelectorAll('[data-prod]').forEach((b) => b.onclick = () => detalheProduto(b.dataset.prod));
