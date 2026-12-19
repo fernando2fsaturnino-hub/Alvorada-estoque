@@ -272,7 +272,7 @@ function cardClima() {
   const dia = (i) => i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : new Date(d.time[i] + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
   const hora = new Date(CLIMA.t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   return `<div class="card clima">
-    <div class="clima-agora"><span class="clima-ic">${ic}</span><div><b>${Math.round(c.temperature_2m)}°C</b><small>${txt} · ${esc(FAZENDA.local)}</small></div></div>
+    <div class="clima-agora"><span class="clima-ic">${ic}</span><div><b>${Math.round(c.temperature_2m)}°C</b><small>${txt} · ${esc(FAZENDA.nome)}</small></div></div>
     <div class="clima-info"><span>💧 Umidade <b>${Math.round(c.relative_humidity_2m)}%</b></span><span>💨 Vento <b>${Math.round(c.wind_speed_10m)} km/h</b></span></div>
     <div class="clima-dias">${d.time.map((_, i) => `<div><small>${dia(i)}</small><span>${CLIMA_COD(d.weather_code[i])[0]}</span><b>${Math.round(d.temperature_2m_max[i])}° <i>${Math.round(d.temperature_2m_min[i])}°</i></b><small>🌧 ${fmt(d.precipitation_sum[i], 0)} mm</small><small>${d.precipitation_probability_max[i] ?? 0}% de chance</small></div>`).join('')}</div>
     <small class="cinza-txt">Previsão Open-Meteo · atualizada às ${hora}</small>
