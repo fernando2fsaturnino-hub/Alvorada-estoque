@@ -431,7 +431,7 @@ function telaRelatorios() {
   return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Relatórios</h2>
     <div class="card"><form id="fRel">
       <label>Relatório<select name="tipo">${TIPOS_REL().map(([k, t]) => `<option value="${k}" ${REL.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      ${periodo ? `<div class="dupla"><label>De<input type="date" name="de" value="${REL.de}"></label><label>Até<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
+      ${periodo ? `<div class="dupla"><label>${REL.tipo === 'valores' ? 'Vencimento de' : 'De'}<input type="date" name="de" value="${REL.de}"></label><label>${REL.tipo === 'valores' ? 'Vencimento até' : 'Até'}<input type="date" name="ate" value="${REL.ate}"></label></div>` : ''}
       ${REL.tipo === 'aplicacoes' || REL.tipo === 'operacoes' ? `<label>Talhão<select name="talhao"><option value="">Todos</option>${S.talhoes.map((t) => `<option ${REL.talhao === t.nome ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></label>` : ''}
       <div class="atalhos dois"><button type="button" class="btn primario" data-rel="pdf">📄 Gerar PDF</button><button type="button" class="btn" data-rel="csv">📊 Gerar Excel (CSV)</button></div>
     </form>
@@ -498,10 +498,10 @@ function montarRelatorio() {
       linhas: ls.map((l) => ({ p: l.produto, l: l.lote, v: dataBR(l.validade), s: situacaoLote(l.validade).txt, q: Number(l.qtd || 0), u: l.unid, o: l.obs })) };
   }
   if (t === 'valores' && podeVerValores()) {
-    const ns = S.notas.filter((n) => noPer(n.data)).sort((a, b) => (a.vencimento || '').localeCompare(b.vencimento || ''));
+    const ns = S.notas.filter((n) => noPer(n.vencimento || n.data)).sort((a, b) => (a.vencimento || a.data || '').localeCompare(b.vencimento || b.data || ''));
     const est = S.produtos.filter((p) => (p.qtd || 0) > 0).map((p) => { const cu = custoUnit(p.id); return { nome: p.nome, saldo: Number(p.qtd), unid: p.unid, cu, valor: cu ? cu * p.qtd : null }; });
     const tl = ns.reduce((a, n) => a + Number(n.valorLiquido || 0), 0); const ab = ns.filter((n) => !n.pago).reduce((a, n) => a + Number(n.valorLiquido || 0), 0);
-    return { titulo: 'Valores e vencimentos', subtitulo: per + ' (data de emissão das notas) · CONFIDENCIAL',
+    return { titulo: 'Valores e vencimentos', subtitulo: per + ' (pela data de vencimento) · CONFIDENCIAL',
       colunas: [{ t: 'Emissão', k: 'd' }, { t: 'NF', k: 'nf' }, { t: 'Fornecedor', k: 'f' }, { t: 'Produto', k: 'p' }, { t: 'Qtd.', k: 'q', num: 1, casas: 2 }, { t: 'Unid.', k: 'u' }, { t: 'Valor bruto', k: 'vb', num: 1 }, { t: 'Valor líquido', k: 'vl', num: 1 }, { t: 'Vencimento', k: 'v' }, { t: 'Situação', k: 's' }],
       linhas: ns.map((n) => ({ d: dataBR(n.data), nf: n.nf, f: n.fornecedor, p: n.produtoNome, q: Number(n.qtd || 0), u: n.unid, vb: Number(n.valorBruto || 0), vl: Number(n.valorLiquido || 0), v: dataBR(n.vencimento), s: n.pago ? 'Pago' : 'Em aberto' })),
       totais: [['Total líquido das notas', reais(tl)], ['Em aberto', reais(ab)], ['Valor do estoque atual', reais(est.reduce((a, x) => a + (x.valor || 0), 0))]],
