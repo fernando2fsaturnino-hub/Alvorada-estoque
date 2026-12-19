@@ -1,6 +1,13 @@
+// Avisos com o app fechado (alerta de fungicida)
+importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
+firebase.initializeApp({"apiKey":"AIzaSyBbkpa80qnnb0a4hCQ3sfomBP2MlSw6TfM","authDomain":"alvorada-estoque.firebaseapp.com","projectId":"alvorada-estoque","storageBucket":"alvorada-estoque.firebasestorage.app","messagingSenderId":"853072333196","appId":"1:853072333196:web:2ae37ddc3a575b6968eea9"});
+firebase.messaging();
+self.addEventListener('notificationclick', (e) => { e.notification.close(); e.waitUntil(clients.matchAll({ type: 'window' }).then((l) => l.length ? l[0].focus() : clients.openWindow('./'))); });
+
 // Guarda o aplicativo no aparelho para abrir sem internet (versão web/iPhone).
 // Página: busca a versão nova na internet; sem sinal, usa a guardada.
-const CACHE = 'alvorada-app-v1';
+const CACHE = 'alvorada-app-v2';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html']).catch(() => {}))); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {

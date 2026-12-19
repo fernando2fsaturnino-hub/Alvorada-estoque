@@ -75,7 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" Alvorada-Estoque.apk \
+          gh release view "v1.0.${{ github.run_number }}" >/dev/null 2>&1 || gh release create "v1.0.${{ github.run_number }}" Alvorada-Estoque.apk \
             --title "Alvorada Estoque – versão 1.0.${{ github.run_number }}" \
             --notes "Baixe o arquivo Alvorada-Estoque.apk abaixo e envie para o celular." --latest
 
@@ -98,3 +98,11 @@ jobs:
       - name: Aviso se o Firebase Hosting ainda não foi configurado
         if: ${{ env.FB_SA == '' }}
         run: echo "::warning::Falta o segredo FIREBASE_SERVICE_ACCOUNT. Veja o LEIA-ME, seção 'Repositório privado'."
+
+      - name: Publicar aviso de fungicida (função agendada e regras)
+        if: ${{ env.FB_SA != '' }}
+        run: |
+          echo "$FB_SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          (cd functions && npm install --omit=dev --no-audit --no-fund)
+          npx -y firebase-tools@latest deploy --only functions,firestore:rules --project alvorada-estoque --non-interactive --force
