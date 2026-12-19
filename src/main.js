@@ -81,7 +81,7 @@ const auth = initializeAuth(fbApp, { persistence: [indexedDBLocalPersistence, br
 
 // ---------------- Estado ----------------
 const S = {
-  user: null, papel: null, nomeUsuario: '', fin: false,
+  user: null, papel: null, nomeUsuario: '', fin: false, corrige: false,
   produtos: [], lotes: [], movs: [], aplic: [], comb: [],
   maquinas: [], talhoes: [], usuarios: [], pend: [], oper: [], solic: [], tanque: null, notas: [], precos: [],
   tela: 'inicio', filtroSeg: 'Todos', busca: '', online: navigator.onLine,
@@ -104,6 +104,8 @@ const situacaoLote = (iso) => { const d = diasPara(iso); if (d === null) return 
 const podeLancar = () => S.papel === 'admin' || S.papel === 'lanca';
 const isAdmin = () => S.papel === 'admin';
 const podeVerValores = () => S.fin === true;
+// corrigir e excluir lançamentos: só o administrador principal e quem ele (ou outro liberado) marcar
+const podeCorrigir = () => S.corrige === true;
 const ehDono = () => (S.user?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase();
 const reais = (n) => (isNaN(n) || n === null || n === undefined) ? '–' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const quem = () => ({ usuario: S.user?.email || '', usuarioNome: S.nomeUsuario || S.user?.email || '' });
@@ -161,8 +163,8 @@ onAuthStateChanged(auth, async (u) => {
   S.user = u; S.carregado = false;
   if (!u) { telaLogin(); return; }
   const email = u.email.toLowerCase();
-  S.fin = false;
-  if (email === ADMIN_EMAIL.toLowerCase()) { S.papel = 'admin'; S.nomeUsuario = 'Fernando (AgroSatur)'; S.fin = true; }
+  S.fin = false; S.corrige = false;
+  if (email === ADMIN_EMAIL.toLowerCase()) { S.papel = 'admin'; S.nomeUsuario = 'Fernando (AgroSatur)'; S.fin = true; S.corrige = true; }
   else {
     try {
       const d = await getDoc(doc(db, 'usuarios', email));
@@ -173,7 +175,7 @@ onAuthStateChanged(auth, async (u) => {
         document.getElementById('sair').onclick = () => signOut(auth);
         return;
       }
-      S.papel = d.data().papel; S.nomeUsuario = d.data().nome || email; S.fin = d.data().financeiro === true;
+      S.papel = d.data().papel; S.nomeUsuario = d.data().nome || email; S.fin = d.data().financeiro === true; S.corrige = d.data().corrige === true;
     } catch (e) {
       // offline sem cache: tenta seguir como consulta
       S.papel = S.papel || 'consulta';
@@ -330,7 +332,7 @@ function telaAplicacoes() {
       <small>${esc(a.operador || '')}${a.maquina ? ' · ' + esc(a.maquina) : ''}${a.vazao ? ' · ' + fmt(a.vazao) + ' L/ha' : ''}</small>
       <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
       ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}${a.fotoId ? `<button class="mini" data-op-foto="${a.fotoId}">📷 foto</button>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
-      ${isAdmin() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : podeLancar() ? (S.solic.some((x) => x.alvoId === a.id) ? '<small class="cinza-txt">Exclusão solicitada – aguardando o administrador</small>' : `<button class="mini" data-pedir-exc="aplicacao|${a.id}">Pedir exclusão</button>`) : ''}
+      ${podeCorrigir() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : podeLancar() ? (S.solic.some((x) => x.alvoId === a.id) ? '<small class="cinza-txt">Pedido enviado – aguardando quem tem permissão</small>' : `<button class="mini" data-pedir-exc="aplicacao|${a.id}">Pedir exclusão</button>`) : ''}
     </div>`).join('') || '<div class="vazio">Nenhuma aplicação registrada.</div>'}</div>`;
 }
 function consumoMaquinas() {
@@ -360,7 +362,7 @@ function telaCombustivel() {
     </div>
     <div class="card"><h3>Histórico</h3>
       ${S.comb.map((c) => `<div class="linha mov ${c.tipo === 'entrada' ? 'entrada' : 'saida'}"><span>${c.tipo === 'entrada' ? 'Entrada no tanque' + (c.fornecedor ? ' · ' + esc(c.fornecedor) : '') : esc(c.maquina)}<small>${dataBR(c.data)}${c.operador ? ' · ' + esc(c.operador) : ''}${c.horimetro ? ' · Horím. ' + fmt(c.horimetro, 1) : ''}${c.atividade ? ' · ' + esc(c.atividade) : ''}${c.nf ? ' · NF ' + esc(c.nf) : ''} · ${esc(c.usuarioNome || '')}</small></span>
-        <b>${c.tipo === 'entrada' ? '+' : '−'}${fmt(c.litros, 0)} L</b>${isAdmin() ? `<button class="x" data-excluir-comb="${c.id}">✕</button>` : ''}</div>`).join('') || '<p class="cinza-txt">Nenhum registro.</p>'}
+        <b>${c.tipo === 'entrada' ? '+' : '−'}${fmt(c.litros, 0)} L</b>${podeCorrigir() ? `<button class="x" data-excluir-comb="${c.id}">✕</button>` : ''}</div>`).join('') || '<p class="cinza-txt">Nenhum registro.</p>'}
     </div>`;
 }
 function telaMais() {
@@ -375,9 +377,11 @@ function telaMais() {
 }
 function telaVencimentos() {
   const ls = [...S.lotes].sort((a, b) => (a.validade || '9999').localeCompare(b.validade || '9999'));
-  return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Lotes e validades</h2>
+  const susp = podeCorrigir() ? lotesSuspeitos() : new Set();
+  const orf = new Set(podeCorrigir() ? orfaos().lotes.map((l) => l.id) : []);
+  return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Lotes e validades</h2>${orf.size ? `<div class="card destaque"><p>⚠️ <b>${orf.size} lote(s)</b> ficaram de lançamentos já excluídos e ainda aparecem nas validades.</p><button class="btn" data-acao="limpar-orfaos">Apagar sobras</button></div>` : ''}${susp.size ? '<div class="card info"><p>Lotes marcados como <b>possível sobra</b>: a mesma NF tem mais lotes do que entradas. Confira e apague no ✕ o que estiver errado.</p></div>' : ''}
     ${podeLancar() ? '<button class="btn mini-btn" data-acao="novo-lote">+ Registrar lote</button>' : ''}
-    <div class="lista">${ls.map((l) => { const s = situacaoLote(l.validade); return `<div class="item"><div><b>${esc(l.produto)}</b><small>Lote ${esc(l.lote || '–')} · ${fmt(l.qtd)} ${esc(l.unid || '')}${l.obs ? ' · ' + esc(l.obs) : ''}</small></div><div class="dir"><span class="tag ${s.cls}">${s.txt}</span><small>${dataBR(l.validade)}</small>${isAdmin() ? `<button class="x" data-excluir-lote="${l.id}">✕</button>` : ''}</div></div>`; }).join('') || '<div class="vazio">Nenhum lote.</div>'}</div>`;
+    <div class="lista">${ls.map((l) => { const s = situacaoLote(l.validade); return `<div class="item"><div><b>${esc(l.produto)}</b>${susp.has(l.id) || orf.has(l.id) ? ' <span class="tag amarelo">possível sobra</span>' : ''}<small>Lote ${esc(l.lote || '–')} · ${fmt(l.qtd)} ${esc(l.unid || '')}${l.obs ? ' · ' + esc(l.obs) : ''}</small></div><div class="dir"><span class="tag ${s.cls}">${s.txt}</span><small>${dataBR(l.validade)}</small>${podeCorrigir() ? `<button class="x" data-excluir-lote="${l.id}">✕</button>` : ''}</div></div>`; }).join('') || '<div class="vazio">Nenhum lote.</div>'}</div>`;
 }
 function telaHistorico() {
   return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Histórico de movimentações</h2>
@@ -507,12 +511,14 @@ function telaUsuarios() {
   return `<button class="voltar" data-ir="mais">‹ Voltar</button><h2>Usuários</h2>
     <div class="card info"><p><b>Como liberar alguém:</b> 1) crie o login (e-mail e senha) no Firebase → Authentication → Adicionar usuário; 2) cadastre o mesmo e-mail aqui e escolha a permissão.</p></div>
     <div class="card"><div class="linha"><span>${esc(ADMIN_EMAIL)}<small>Administrador principal</small></span></div>
-    ${S.usuarios.map((u) => `<div class="linha"><span>${esc(u.nome)}<small>${esc(u.id)} · ${rot[u.papel] || u.papel}${u.financeiro ? ' · 💰 vê valores' : ''}</small></span><button class="x" data-excluir-usuario="${esc(u.id)}">✕</button></div>`).join('')}</div>
+    ${S.usuarios.map((u) => `<div class="linha"><span>${esc(u.nome)}<small>${esc(u.id)} · ${rot[u.papel] || u.papel}${u.financeiro ? ' · 💰 vê valores' : ''}${u.corrige ? ' · ✏️ corrige/exclui' : ''}</small></span><button class="x" data-excluir-usuario="${esc(u.id)}">✕</button></div>`).join('')}</div>
     <form class="card form" id="fUsuario"><h3>Liberar acesso</h3>
       <label>Nome<input name="nome" required></label>
       <label>E-mail de login<input name="email" type="email" required></label>
       <label>Permissão<select name="papel"><option value="lanca">Lança e consulta</option><option value="consulta">Só consulta</option><option value="admin">Administrador</option></select></label>
       ${ehDono() ? '<label class="check"><input type="checkbox" name="financeiro"> 💰 Pode ver valores e vencimentos (só você e o proprietário)</label>' : ''}
+      ${podeCorrigir() ? '<label class="check"><input type="checkbox" name="corrige"> ✏️ Pode corrigir e excluir lançamentos (e liberar isso para outros)</label>' : ''}
+      <small class="cinza-txt">Para mudar a permissão de alguém, cadastre de novo o mesmo e-mail.</small>
       <button class="btn primario">Salvar</button></form>`;
 }
 
@@ -553,10 +559,11 @@ function telaValores() {
       <div class="kpi"><b>${abertas.length}</b><span>faturas em aberto</span></div>
     </div>
     ${podeLancar() ? '<button class="btn primario largo" data-acao="nova-entrada">➕ Entrada com nota fiscal e valor</button><button class="btn largo" data-acao="nova-devolucao">↩️ Devolução ao fornecedor (desconta do a pagar)</button>' : ''}
+    ${podeCorrigir() && (orfaos().notas.length || orfaos().lotes.length) ? `<div class="card destaque"><h3>⚠️ Sobras de lançamentos excluídos</h3><p>${orfaos().notas.length} valor(es) de nota (${reais(orfaos().notas.reduce((a, x) => a + (Number(x.valorLiquido) || 0), 0))}) e ${orfaos().lotes.length} lote(s) ficaram de lançamentos que já foram apagados e estão somando no a pagar.</p><button class="btn" data-acao="limpar-orfaos">Apagar sobras</button></div>` : ''}
     <div class="card"><h3>📅 Vencimentos das faturas</h3>
       ${Object.keys(porVenc).length ? Object.entries(porVenc).map(([v, lista]) => { const d = diasPara(v); const cls = d === null ? 'cinza' : d < 0 ? 'vermelho' : d <= 30 ? 'amarelo' : 'verde';
         return `<div class="venc-grupo"><div class="linha"><span><b>${v === 'sem data' ? 'Sem vencimento' : dataBR(v)}</b><small>${d === null ? '' : d < 0 ? `venceu há ${-d} dias` : d === 0 ? 'vence hoje' : `faltam ${d} dias`}</small></span><span class="tag ${cls}">${reais(lista.reduce((a, f) => a + f.total, 0))}</span></div>
-        ${lista.map((f) => `<div class="linha sub"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${esc(f.itens.join(', '))} · emitida ${dataBR(f.data)}</small></span><span class="acoes"><b>${reais(f.total)}</b><button class="mini" data-pagar="${esc(f.chave)}">pago</button></span></div>`).join('')}</div>`; }).join('') : '<p class="cinza-txt">Nenhuma fatura em aberto.</p>'}
+        ${lista.map((f) => `<div class="linha sub"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${esc(f.itens.join(', '))} · emitida ${dataBR(f.data)}</small></span><span class="acoes"><b>${reais(f.total)}</b><button class="mini" data-pagar="${esc(f.chave)}">marcar paga</button></span></div>`).join('')}</div>`; }).join('') : '<p class="cinza-txt">Nenhuma fatura em aberto.</p>'}
     </div>
     ${precosDiesel().length ? `<div class="card"><h3>⛽ Preço do diesel</h3>
       ${precosDiesel().slice().reverse().slice(0, 12).map((n) => `<div class="linha"><span>${dataBR(n.data)} · ${fmt(n.qtd, 0)} L<small>${esc(n.fornecedor || '')}${n.nf ? ' · NF ' + esc(n.nf) : ''}</small></span><b>${reais(n.valorLiquido / n.qtd)}/L</b></div>`).join('')}
@@ -572,7 +579,7 @@ function telaValores() {
       <textarea id="txtNotas" rows="3" placeholder="Cole aqui o conteúdo do arquivo de valores"></textarea>
       <button class="btn" data-importar-texto>Importar texto colado</button></div>` : ''}
     <div class="card"><h3>🧾 Notas lançadas</h3>
-      ${fs.slice().reverse().map((f) => `<div class="linha"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${dataBR(f.data)} · ${esc(f.itens.join(', '))} · venc. ${dataBR(f.vencimento)}</small></span><span class="acoes"><b>${reais(f.total)}</b>${f.pago ? `<button class="mini" data-reabrir="${esc(f.chave)}">✔ pago</button>` : ''}${isAdmin() ? `<button class="x" data-excluir-nota="${esc(f.chave)}">✕</button>` : ''}</span></div>`).join('') || '<p class="cinza-txt">Nenhuma nota com valor.</p>'}
+      ${fs.slice().reverse().map((f) => `<div class="linha"><span>NF ${esc(f.nf || '–')} · ${esc(f.fornecedor || '')}<small>${dataBR(f.data)} · ${esc(f.itens.join(', '))} · venc. ${dataBR(f.vencimento)}</small></span><span class="acoes"><b>${reais(f.total)}</b>${f.pago ? `<button class="mini" data-reabrir="${esc(f.chave)}">✔ paga</button>` : '<span class="tag amarelo">em aberto</span>'}${podeCorrigir() ? `<button class="x" data-excluir-nota="${esc(f.chave)}">✕</button>` : ''}</span></div>`).join('') || '<p class="cinza-txt">Nenhuma nota com valor.</p>'}
     </div>`;
 }
 function resumoSafra() {
@@ -759,6 +766,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
     }
     if (!p) { toast('Escolha o produto', 'erro'); return false; }
     if (isNaN(q) || q < 0) { toast('Quantidade inválida', 'erro'); return false; }
+    if (tipo === 'entrada' && !validadeOk(f.get('validade'), f.get('data'), p.nome)) return false;
     if (tipo === 'entrada' && (!f.get('lote') || !f.get('validade')) && !confirm('Lote e/ou validade não preenchidos. Esses dados ficam na nota ou no rótulo do galão.\n\nToque em CANCELAR para preencher, ou OK para salvar sem eles.')) return false;
     let delta = tipo === 'entrada' ? q : (tipo === 'saida' || tipo === 'devolucao') ? -q : q - (p.qtd || 0);
     if ((tipo === 'saida' || tipo === 'devolucao') && q > (p.qtd || 0) && !confirm(`O saldo de ${p.nome} é ${fmt(p.qtd, 2)} ${p.unid}. Lançar ${tipo === 'devolucao' ? 'a devolução' : 'a saída'} mesmo assim?`)) return false;
@@ -770,7 +778,7 @@ function formMovimento(tipo, produtoId = '', pendente = null) {
       nf: f.get('nf') || '', fornecedor: f.get('fornecedor') || '', talhao: f.get('talhao') || '', obs: f.get('obs') || '', ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '', destino: f.get('destino') || 'fornecedor' } : {}), ...quem(), criadoEm: serverTimestamp() });
     b.update(doc(db, 'produtos', p.id), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
     if (tipo === 'entrada' && (f.get('lote') || f.get('validade'))) {
-      b.set(doc(collection(db, 'lotes')), { produtoId: p.id, produto: p.nome, lote: f.get('lote') || '', validade: f.get('validade') || '', qtd: q, unid: p.unid, obs: f.get('nf') ? 'NF ' + f.get('nf') : '', ...quem(), criadoEm: serverTimestamp() });
+      b.set(doc(collection(db, 'lotes')), { produtoId: p.id, produto: p.nome, lote: f.get('lote') || '', validade: f.get('validade') || '', qtd: q, unid: p.unid, obs: f.get('nf') ? 'NF ' + f.get('nf') : '', movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
     }
     if (tipo === 'entrada' && podeVerValores() && (f.get('vliq') || f.get('vbruto') || f.get('vunit'))) {
       const vu = num(f.get('vunit'));
@@ -814,13 +822,16 @@ function detalheMov(id) {
   const { m } = modal(rot, `
     <dl><dt>Produto</dt><dd>${esc(mv.produtoNome)}</dd><dt>Quantidade</dt><dd>${fmt(Math.abs(mv.qtd), 3)} ${esc(mv.unid)}</dd><dt>Data</dt><dd>${dataBR(mv.data)}</dd>
     ${mv.nf ? `<dt>Nota fiscal</dt><dd>${esc(mv.nf)}</dd>` : ''}${mv.fornecedor ? `<dt>Fornecedor</dt><dd>${esc(mv.fornecedor)}</dd>` : ''}${mv.talhao ? `<dt>Talhão</dt><dd>${esc(mv.talhao)}</dd>` : ''}
-    ${mv.obs ? `<dt>Obs.</dt><dd>${esc(mv.obs)}</dd>` : ''}<dt>Lançado por</dt><dd>${esc(mv.usuarioNome || '')}</dd></dl>
+    ${mv.tipo === 'entrada' ? lotesDoMov(mv).map((l) => `<dt>Lote</dt><dd>${esc(l.lote || '–')}</dd><dt>Validade</dt><dd>${dataBR(l.validade)}</dd>`).join('') : ''}
+    ${mv.obs ? `<dt>Obs.</dt><dd>${esc(mv.obs)}</dd>` : ''}<dt>Lançado por</dt><dd>${esc(mv.usuarioNome || '')}</dd>${mv.corrigidoPor ? `<dt>Corrigido por</dt><dd>${esc(mv.corrigidoPor)}</dd>` : ''}</dl>
     ${mv.fotoId ? '<button type="button" class="btn largo" data-vf>📷 Ver foto</button>' : ''}
-    ${isAdmin() && mv.tipo !== 'aplicacao' ? '<button type="button" class="btn largo perigo-btn" data-ex>Excluir e corrigir o estoque</button>' : ''}
-    ${!isAdmin() && podeLancar() && mv.tipo !== 'aplicacao' ? (S.solic.some((x) => x.alvoId === id) ? '<p class="cinza-txt">Exclusão solicitada – aguardando o administrador.</p>' : '<button type="button" class="btn largo" data-pedir>Pedir exclusão ao administrador</button>') : ''}`, () => {});
+    ${podeCorrigir() && ['entrada', 'saida', 'devolucao'].includes(mv.tipo) ? '<button type="button" class="btn largo" data-corr>✏️ Corrigir lançamento</button>' : ''}
+    ${podeCorrigir() && mv.tipo !== 'aplicacao' ? '<button type="button" class="btn largo perigo-btn" data-ex>Excluir e corrigir o estoque</button>' : ''}
+    ${!podeCorrigir() && podeLancar() && mv.tipo !== 'aplicacao' ? (S.solic.some((x) => x.alvoId === id) ? '<p class="cinza-txt">Pedido enviado – aguardando quem tem permissão.</p>' : '<button type="button" class="btn largo" data-pedir>Pedir correção ou exclusão</button>') : ''}`, () => {});
   const pd = m.querySelector('[data-pedir]'); if (pd) pd.onclick = () => { m.remove(); document.body.classList.remove('travado'); pedirExclusao('movimento', id); };
   const vf = m.querySelector('[data-vf]'); if (vf) vf.onclick = () => verFoto(mv.fotoId, mv.produtoNome);
   const ex = m.querySelector('[data-ex]'); if (ex) ex.onclick = () => { m.remove(); document.body.classList.remove('travado'); excluirMov(id); };
+  const co = m.querySelector('[data-corr]'); if (co) co.onclick = () => { m.remove(); document.body.classList.remove('travado'); corrigirMov(id); };
 }
 
 function formAplicacao(pre = null) {
@@ -1027,6 +1038,7 @@ function revisarNota(r, foto, extra) {
       sel.push({ p, q, v: num(f.get('v' + i)), lote: f.get('l' + i) || '', val: f.get('val' + i) || '' });
     }
     if (!sel.length) { toast('Nenhum produto marcado para lançar', 'erro'); return false; }
+    if (tipo === 'entrada' && !sel.every((x) => validadeOk(x.val, data, x.p.nome))) return false;
     if (tipo === 'entrada') { const sem = sel.filter((x) => !x.lote || !x.val); if (sem.length && !confirm('Sem lote e/ou validade: ' + sem.map((x) => x.p.nome).join(', ') + '.\nNão apareceu na nota? Confira no rótulo do galão.\n\nCANCELAR para preencher, OK para salvar sem eles.')) return false; }
     if (tipo === 'devolucao') { const falta = sel.filter((x) => x.q > (x.p.qtd || 0)); if (falta.length && !confirm('Saldo menor que a devolução para: ' + falta.map((x) => x.p.nome).join(', ') + '. Lançar mesmo assim?')) return false; }
     const b = writeBatch(db);
@@ -1036,7 +1048,7 @@ function revisarNota(r, foto, extra) {
       b.set(mref, { tipo, produtoId: it.p.id, produtoNome: it.p.nome, unid: it.p.unid, qtd: it.q, data, fotoId, nf, fornecedor: forn, talhao: '', obs: 'Lido da foto e conferido',
         ...(tipo === 'devolucao' ? { nfOrigem: f.get('nforig') || '', destino: 'fornecedor' } : {}), ...quem(), criadoEm: serverTimestamp() });
       b.update(doc(db, 'produtos', it.p.id), { qtd: increment(tipo === 'entrada' ? it.q : -it.q), atualizadoEm: serverTimestamp() });
-      if (tipo === 'entrada' && (it.lote || it.val)) b.set(doc(collection(db, 'lotes')), { produtoId: it.p.id, produto: it.p.nome, lote: it.lote, validade: it.val, qtd: it.q, unid: it.p.unid, obs: nf ? 'NF ' + nf : '', ...quem(), criadoEm: serverTimestamp() });
+      if (tipo === 'entrada' && (it.lote || it.val)) b.set(doc(collection(db, 'lotes')), { produtoId: it.p.id, produto: it.p.nome, lote: it.lote, validade: it.val, qtd: it.q, unid: it.p.unid, obs: nf ? 'NF ' + nf : '', movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
       if (fin && it.v > 0) {
         if (tipo === 'entrada') b.set(doc(collection(db, 'notas')), { data, nf, fornecedor: forn, produtoId: it.p.id, produtoNome: it.p.nome, qtd: it.q, unid: it.p.unid, valorBruto: it.v, valorLiquido: it.v, valorUnit: it.v / it.q, vencimento: f.get('vencfat') || '', pago: false, movimentoId: mref.id, ...quem(), criadoEm: serverTimestamp() });
         else notaDevolucao(b, { p: it.p, q: it.q, vd: it.v, nfDev: nf, nfOrig: f.get('nforig') || '', fornecedor: forn, data, movId: mref.id, destino: 'fornecedor' });
@@ -1100,7 +1112,7 @@ function listaOperacoes() {
       ${o.justificativa ? `<small>Motivo da demora: ${esc(o.justificativa)}</small>` : ''}${o.obsFim ? `<small>Obs.: ${esc(o.obsFim)}</small>` : ''}</span>
       <span class="acoes">${o.fotoInicioId ? `<button class="mini" data-op-foto="${o.fotoInicioId}">📷 início</button>` : ''}${o.fotoFimId ? `<button class="mini" data-op-foto="${o.fotoFimId}">📷 fim</button>` : ''}
       ${!o.fim && podeLancar() ? `<button class="mini" data-finalizar-op="${o.id}">⏹ finalizar</button>` : ''}${o.fim && !o.aplicacaoId && podeLancar() ? `<button class="mini" data-lancar-op="${o.id}">lançar produtos</button>` : ''}
-      ${isAdmin() ? `<button class="x" data-excluir-op="${o.id}">✕</button>` : ''}</span></div>`).join('')}
+      ${podeCorrigir() ? `<button class="x" data-excluir-op="${o.id}">✕</button>` : ''}</span></div>`).join('')}
   </div>`;
 }
 function blocoFotoCaderno() {
@@ -1215,7 +1227,7 @@ function lancarDaOperacao(id, novo = {}) {
   formAplicacao({ titulo: 'Produtos aplicados – ' + o.talhao, operacaoId: id, data: o.inicio.slice(0, 10), talhao: o.talhao, area: Number(o.area) || 0, maquina: o.maquina, operador: o.operador, obs, itens: [], comp: o.fotoCadernoId ? { fotoId: o.fotoCadernoId } : undefined });
 }
 function excluirOperacao(id) {
-  const o = S.oper.find((x) => x.id === id); if (!o || !isAdmin() || !confirm(`Excluir o registro de início/fim do ${o.talhao}? (o estoque não muda)`)) return;
+  const o = S.oper.find((x) => x.id === id); if (!o || !podeCorrigir() || !confirm(`Excluir o registro de início/fim do ${o.talhao}? (o estoque não muda)`)) return;
   const b = writeBatch(db); b.delete(doc(db, 'operacoes', id));
   [o.fotoInicioId, o.fotoFimId].filter(Boolean).forEach((f) => b.delete(doc(db, 'fotos', f)));
   gravar(b, 'Registro excluído');
@@ -1432,14 +1444,113 @@ function detalheProduto(id) {
 }
 
 // ---------------- Exclusões (admin) com estorno ----------------
+// ---------------- Correção de lançamentos ----------------
+// lotes criados por uma entrada. Os novos guardam o movimentoId; os antigos (antes desta versão) são achados
+// pelo produto e pela NF (ou, sem NF, pela quantidade). Se sobrar mais lote antigo do que entrada igual, os excedentes
+// também contam como deste lançamento – assim o "Excluir" não deixa lote para trás.
+const chaveLote = (l) => (/^NF /.test(l.obs || '') ? l.obs : '');
+const chaveMov = (m) => (m.nf ? 'NF ' + m.nf : '');
+function lotesDoMov(mv, paraExcluir = false) {
+  const novos = S.lotes.filter((l) => l.movimentoId === mv.id);
+  const k = chaveMov(mv);
+  let antigos = S.lotes.filter((l) => !l.movimentoId && l.produtoId === mv.produtoId && chaveLote(l) === k);
+  if (!k) antigos = antigos.filter((l) => Number(l.qtd) === Number(mv.qtd) || /estoque inicial/i.test(mv.obs || ''));
+  const outras = S.movs.filter((o) => o.id !== mv.id && o.tipo === 'entrada' && o.produtoId === mv.produtoId && chaveMov(o) === k
+    && !S.lotes.some((l) => l.movimentoId === o.id)).length;
+  if (!paraExcluir) return novos.length ? novos : (outras === 0 ? antigos : []);
+  // excluindo: leva os antigos que ficariam sem entrada correspondente (os sem lote/validade e de mesma quantidade primeiro)
+  const ordem = [...antigos].sort((a, b) => (Number(b.qtd) === Number(mv.qtd)) - (Number(a.qtd) === Number(mv.qtd)) || (!b.lote) - (!a.lote));
+  return [...novos, ...ordem.slice(0, Math.max(0, antigos.length - outras))];
+}
+// confere a validade digitada: igual ou anterior à data da nota quase sempre é erro do calendário do celular
+function validadeOk(val, data, nome) {
+  if (!val) return true;
+  if (val <= (data || hoje())) return confirm(`A validade de ${nome} ficou ${dataBR(val)}, igual ou anterior à data da nota (${dataBR(data || hoje())}).\n\nO calendário do celular abre na data de hoje. Confira no rótulo.\n\nCANCELAR para corrigir, OK se está certo mesmo.`);
+  return true;
+}
+function corrigirMov(id) {
+  const mv = S.movs.find((x) => x.id === id); if (!mv || !podeCorrigir() || !['entrada', 'saida', 'devolucao'].includes(mv.tipo)) return;
+  const ent = mv.tipo === 'entrada';
+  const ls = ent ? lotesDoMov(mv) : []; const l = ls[0];
+  const ns = ent && S.fin ? S.notas.filter((n) => n.movimentoId === id) : []; const nt = ns[0];
+  const qAnt = Math.abs(Number(mv.qtd) || 0);
+  modal('✏️ Corrigir lançamento', `
+    <p class="cinza-txt">${esc(rotuloMov(mv))} · <b>${esc(mv.produtoNome)}</b>. Se mudar a quantidade, o estoque é ajustado pela diferença.</p>
+    <div class="dupla"><label>Data<input type="date" name="data" value="${dataOk(mv.data)}" required></label><label>Quantidade (${esc(mv.unid || '')})<input name="qtd" inputmode="decimal" value="${numBR(qAnt)}" required></label></div>
+    ${mv.tipo === 'saida' ? `<label>Destino / talhão<input name="talhao" value="${esc(mv.talhao || '')}" list="dlTalCorr"></label><datalist id="dlTalCorr">${S.talhoes.map((t) => `<option value="${esc(t.nome)}">`).join('')}</datalist>`
+      : `<div class="dupla"><label>Nota fiscal<input name="nf" value="${esc(mv.nf || '')}"></label><label>Fornecedor<input name="fornecedor" value="${esc(mv.fornecedor || '')}"></label></div>`}
+    ${ent ? `<div class="dupla"><label>Lote<input name="lote" value="${esc(l?.lote || '')}"></label><label>Validade<input type="date" name="validade" value="${dataOk(l?.validade)}"></label></div>
+      ${ls.length > 1 ? '<small class="alerta-txt">Este lançamento tem mais de um lote; aqui é corrigido só o primeiro. Os outros ficam em Mais → Lotes e validades.</small>' : ''}` : ''}
+    ${ent && S.fin ? `<div class="bloco-valor"><b>💰 Valores (só quem tem permissão vê)</b>
+      <div class="dupla"><label>Valor líquido do item (R$)<input name="valor" inputmode="decimal" value="${nt ? numBR(nt.valorLiquido) : ''}"></label><label>Vencimento da fatura<input type="date" name="venc" value="${dataOk(nt?.vencimento)}"></label></div>
+      ${ns.length > 1 ? '<small class="alerta-txt">Há mais de um valor ligado a este lançamento; aqui é corrigido só o primeiro.</small>' : ''}</div>` : ''}
+    <label>Observação<input name="obs" value="${esc(mv.obs || '')}"></label>
+    <button class="btn primario largo">Salvar correção</button>`, (f) => {
+    const q = num(f.get('qtd')); if (!(q > 0)) { toast('Quantidade inválida', 'erro'); return false; }
+    const data = f.get('data');
+    if (ent && !validadeOk(f.get('validade'), data, mv.produtoNome)) return false;
+    const delta = (ent ? 1 : -1) * (q - qAnt);
+    const b = writeBatch(db);
+    const upd = { data, qtd: q, obs: f.get('obs') || '', corrigidoPor: S.nomeUsuario || S.user?.email || '', corrigidoEm: serverTimestamp() };
+    if (mv.tipo === 'saida') upd.talhao = f.get('talhao') || ''; else { upd.nf = f.get('nf') || ''; upd.fornecedor = f.get('fornecedor') || ''; }
+    b.update(doc(db, 'movimentos', id), upd);
+    if (delta && prodPorId(mv.produtoId)) b.update(doc(db, 'produtos', mv.produtoId), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
+    if (ent) {
+      const lote = f.get('lote') || ''; const val = f.get('validade') || ''; const obs = upd.nf ? 'NF ' + upd.nf : '';
+      if (l) { if (lote || val) b.update(doc(db, 'lotes', l.id), { lote, validade: val, qtd: q, obs, movimentoId: id }); else b.delete(doc(db, 'lotes', l.id)); }
+      else if (lote || val) b.set(doc(collection(db, 'lotes')), { produtoId: mv.produtoId, produto: mv.produtoNome, lote, validade: val, qtd: q, unid: mv.unid, obs, movimentoId: id, ...quem(), criadoEm: serverTimestamp() });
+    }
+    if (ent && S.fin) {
+      const v = num(f.get('valor')); const venc = f.get('venc') || '';
+      if (nt) {
+        if (v > 0) b.update(doc(db, 'notas', nt.id), { data, nf: upd.nf, fornecedor: upd.fornecedor, qtd: q, valorLiquido: v, valorBruto: Number(nt.valorBruto) === Number(nt.valorLiquido) ? v : nt.valorBruto, valorUnit: v / q, vencimento: venc });
+        else b.delete(doc(db, 'notas', nt.id));
+      } else if (v > 0) b.set(doc(collection(db, 'notas')), { data, nf: upd.nf, fornecedor: upd.fornecedor, produtoId: mv.produtoId, produtoNome: mv.produtoNome, qtd: q, unid: mv.unid, valorBruto: v, valorLiquido: v, valorUnit: v / q, vencimento: venc, pago: false, movimentoId: id, ...quem(), criadoEm: serverTimestamp() });
+    }
+    gravar(b, 'Lançamento corrigido');
+  });
+}
+// valores e lotes que sobraram de lançamentos já excluídos (antes desta versão o "Excluir" não levava eles junto)
+function orfaos() {
+  if (S.movs.length >= 800) return { notas: [], lotes: [] }; // histórico não está todo carregado: não arrisca
+  const ids = new Set(S.movs.map((m) => m.id));
+  const notas = (S.notas || []).filter((n) => n.movimentoId && !n.combustivelId && !ids.has(n.movimentoId));
+  const temEntrada = (l) => S.movs.some((m) => m.tipo === 'entrada' && m.produtoId === l.produtoId && (chaveLote(l) ? chaveMov(m) === chaveLote(l) : true));
+  const lotes = S.lotes.filter((l) => (l.movimentoId ? !ids.has(l.movimentoId) : (!prodPorId(l.produtoId) || !temEntrada(l))));
+  return { notas, lotes };
+}
+// lotes antigos (sem ligação) com mais registros do que entradas da mesma NF e produto: provável sobra de lançamento excluído
+function lotesSuspeitos() {
+  const grupos = {};
+  S.lotes.filter((l) => !l.movimentoId && /^NF /.test(l.obs || '')).forEach((l) => { (grupos[l.produtoId + '|' + l.obs] ||= []).push(l); });
+  const out = new Set();
+  Object.values(grupos).forEach((g) => {
+    const nf = g[0].obs.slice(3); const ent = S.movs.filter((m) => m.tipo === 'entrada' && m.produtoId === g[0].produtoId && m.nf === nf).length;
+    const novos = S.lotes.filter((l) => l.movimentoId && l.produtoId === g[0].produtoId && l.obs === g[0].obs).length;
+    if (g.length + novos > ent) g.forEach((l) => out.add(l.id));
+  });
+  return out;
+}
+function limparOrfaos() {
+  const o = orfaos(); const n = o.notas.length + o.lotes.length; if (!n || !podeCorrigir()) return;
+  const tot = o.notas.reduce((a, x) => a + (Number(x.valorLiquido) || 0), 0);
+  if (!confirm(`Apagar ${o.notas.length} valor(es) de nota (${reais(tot)}) e ${o.lotes.length} lote(s) que sobraram de lançamentos já excluídos?\n\nO estoque não muda.`)) return;
+  const b = writeBatch(db);
+  o.notas.forEach((x) => b.delete(doc(db, 'notas', x.id))); o.lotes.forEach((x) => b.delete(doc(db, 'lotes', x.id)));
+  gravar(b, 'Sobras de lançamentos excluídos apagadas');
+}
+
 async function excluirMov(id, ok = false) {
-  const mv = S.movs.find((x) => x.id === id); if (!mv || !isAdmin()) return;
+  const mv = S.movs.find((x) => x.id === id); if (!mv || !podeCorrigir()) return;
   if (mv.tipo === 'aplicacao') return toast('Esta baixa veio de uma aplicação. Exclua a aplicação na aba Aplicações.', 'erro');
   if (!ok && !confirm(`Excluir este lançamento de ${mv.produtoNome} e corrigir o estoque?`)) return;
   const delta = mv.tipo === 'entrada' ? -mv.qtd : (mv.tipo === 'saida' || mv.tipo === 'devolucao') ? mv.qtd : -mv.qtd;
   const b = writeBatch(db);
   b.delete(doc(db, 'movimentos', id));
-  if (mv.tipo === 'devolucao' && S.fin) S.notas.filter((n) => n.movimentoId === id).forEach((n) => b.delete(doc(db, 'notas', n.id)));
+  if (S.fin) S.notas.filter((n) => n.movimentoId === id).forEach((n) => b.delete(doc(db, 'notas', n.id)));
+  if (mv.tipo === 'entrada') lotesDoMov(mv, true).forEach((l) => b.delete(doc(db, 'lotes', l.id)));
+  if (mv.tipo === 'entrada' && S.fin && mv.nf && !S.movs.some((o) => o.id !== id && o.tipo === 'entrada' && o.produtoId === mv.produtoId && o.nf === mv.nf))
+    S.notas.filter((n) => !n.movimentoId && !n.tipo && n.produtoId === mv.produtoId && n.nf === mv.nf && n.data === mv.data).forEach((n) => b.delete(doc(db, 'notas', n.id)));
   if (prodPorId(mv.produtoId)) b.update(doc(db, 'produtos', mv.produtoId), { qtd: increment(delta), atualizadoEm: serverTimestamp() });
   gravar(b, 'Lançamento excluído e estoque corrigido');
 }
@@ -1453,7 +1564,7 @@ function pedirExclusao(tipo, id) {
   if (motivo.trim().length < 3) return toast('Explique o motivo', 'erro');
   const b = writeBatch(db);
   b.set(doc(collection(db, 'solicitacoes')), { tipo, alvoId: id, descricao: descreverAlvo(tipo, id), motivo: motivo.trim(), ...quem(), criadoEm: serverTimestamp() });
-  gravar(b, 'Pedido de exclusão enviado ao administrador');
+  gravar(b, 'Pedido enviado a quem pode corrigir e excluir');
 }
 // ---------------- Alertas de fungicida (12 dias após cada aplicação verdadeira) ----------------
 const iosNaoInstalado = () => !ehApp() && /iPhone|iPad/.test(navigator.userAgent) && !window.navigator.standalone;
@@ -1532,8 +1643,8 @@ async function sincronizarAlertas() {
 }
 
 function cardSolicitacoes() {
-  if (!isAdmin() || !S.solic.length) return '';
-  return `<div class="card destaque"><h3>🗑️ Pedidos de exclusão (${S.solic.length})</h3>
+  if (!podeCorrigir() || !S.solic.length) return '';
+  return `<div class="card destaque"><h3>🗑️ Pedidos de correção ou exclusão (${S.solic.length})</h3>
     ${S.solic.map((x) => `<div class="linha"><span>${esc(x.descricao || '')}<small>Pedido por ${esc(x.usuarioNome || '')} · motivo: ${esc(x.motivo || '')}</small></span>
       <span class="acoes"><button class="mini perigo" data-aprovar-exc="${x.id}">aprovar</button><button class="mini" data-recusar-exc="${x.id}">recusar</button></span></div>`).join('')}</div>`;
 }
@@ -1634,7 +1745,7 @@ function ligarEventos() {
     'importar': importar, 'nova-aplicacao': () => formAplicacao(), 'ler-foto': () => leitorFoto(), 'iniciar-operacao': iniciarOperacao, 'nova-saida': () => formMovimento('saida'), 'nova-entrada': () => formMovimento('entrada'), 'nova-devolucao': () => formMovimento('devolucao'),
     'abastecer': () => formCombustivel('abastecimento'), 'entrada-diesel': () => formCombustivel('entrada'), 'config-tanque': formTanque,
     'ativar-alertas': ativarAlertasWeb, 'atualizar': baixarAtualizacao, 'checar-versao': () => checarAtualizacao(true),
-    'novo-produto': () => formProduto(), 'novo-lote': formLote, 'sair': () => confirm('Sair do aplicativo?') && signOut(auth)
+    'novo-produto': () => formProduto(), 'limpar-orfaos': limparOrfaos, 'novo-lote': formLote, 'sair': () => confirm('Sair do aplicativo?') && signOut(auth)
   };
   $app.querySelectorAll('[data-acao]').forEach((b) => b.onclick = () => acoes[b.dataset.acao]?.());
   const busca = document.getElementById('busca');
@@ -1644,7 +1755,7 @@ function ligarEventos() {
   const fM = document.getElementById('fMaquina');
   if (fM) fM.onsubmit = (e) => { e.preventDefault(); const f = new FormData(fM); const b = writeBatch(db); b.set(doc(db, 'maquinas', slug(f.get('nome'))), { nome: f.get('nome').trim() }); gravar(b, 'Máquina salva'); };
   const fU = document.getElementById('fUsuario');
-  if (fU) fU.onsubmit = (e) => { e.preventDefault(); const f = new FormData(fU); const b = writeBatch(db); b.set(doc(db, 'usuarios', f.get('email').trim().toLowerCase()), { nome: f.get('nome').trim(), papel: f.get('papel'), financeiro: ehDono() && f.get('financeiro') === 'on' }); gravar(b, 'Acesso liberado'); };
+  if (fU) fU.onsubmit = (e) => { e.preventDefault(); const f = new FormData(fU); const b = writeBatch(db); const em = f.get('email').trim().toLowerCase(); const ant = (S.usuarios || []).find((u) => u.id === em) || {}; b.set(doc(db, 'usuarios', em), { nome: f.get('nome').trim(), papel: f.get('papel'), financeiro: ehDono() ? f.get('financeiro') === 'on' : ant.financeiro === true, corrige: podeCorrigir() ? f.get('corrige') === 'on' : ant.corrige === true }); gravar(b, 'Acesso liberado'); };
 }
 
 // botão voltar do Android

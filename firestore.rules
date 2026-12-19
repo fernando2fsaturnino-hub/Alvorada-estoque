@@ -14,17 +14,22 @@ service cloud.firestore {
     function consulta() { return lanca() || (temCadastro() && cadastro().papel == 'consulta'); }
     // Valores e vencimentos: só o administrador principal e quem ele marcar como "financeiro"
     function financeiro() { return dono() || (temCadastro() && cadastro().get('financeiro', false) == true); }
+    // Corrigir e excluir lançamentos: só o administrador principal e quem for liberado (que pode liberar outros)
+    function corrige() { return dono() || (temCadastro() && cadastro().get('corrige', false) == true); }
+    function corrigeIgual() { return request.resource.data.get('corrige', false) == (resource == null ? false : resource.data.get('corrige', false)); }
 
     match /usuarios/{e} {
       allow read: if logado() && (admin() || e == email());
       // só o administrador principal libera (ou retira) a permissão de ver valores
       allow create, update: if dono() || (admin() && request.resource.data.get('financeiro', false) == false
-                                          && (resource == null || resource.data.get('financeiro', false) == false));
-      allow delete: if dono() || (admin() && resource.data.get('financeiro', false) == false);
+                                          && (resource == null || resource.data.get('financeiro', false) == false)
+                                          && (corrige() || corrigeIgual()));
+      allow delete: if dono() || (admin() && resource.data.get('financeiro', false) == false
+                                  && (corrige() || resource.data.get('corrige', false) == false));
     }
     match /notas/{id} {
       allow read, create, update: if financeiro();
-      allow delete: if financeiro() && admin();
+      allow delete: if financeiro() && corrige();
     }
     match /precos/{id} {
       allow read, write: if financeiro();
@@ -42,13 +47,13 @@ service cloud.firestore {
     }
     match /lotes/{id} {
       allow read: if consulta();
-      allow create, update: if lanca();
-      allow delete: if admin();
+      allow create: if lanca();
+      allow update, delete: if corrige();
     }
     match /movimentos/{id} {
       allow read: if consulta();
       allow create: if lanca();
-      allow update, delete: if admin();
+      allow update, delete: if corrige();
     }
     // Aparelhos para o aviso de fungicida (só o servidor lê)
     match /tokensPush/{t} {
@@ -61,12 +66,12 @@ service cloud.firestore {
     match /aplicacoes/{id} {
       allow read: if consulta();
       allow create: if lanca();
-      allow update, delete: if admin();
+      allow update, delete: if corrige();
     }
     match /combustivel/{id} {
       allow read: if consulta();
       allow create: if lanca();
-      allow update, delete: if admin();
+      allow update, delete: if corrige();
     }
     match /fotos/{id} {
       allow read: if consulta();
@@ -76,7 +81,7 @@ service cloud.firestore {
     match /operacoes/{id} {
       allow read: if consulta();
       allow create, update: if lanca();
-      allow delete: if admin();
+      allow delete: if corrige();
     }
     match /solicitacoes/{id} {
       allow read: if consulta();
