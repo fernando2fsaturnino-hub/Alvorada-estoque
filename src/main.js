@@ -248,6 +248,37 @@ function render() {
 }
 function irPara(tela) { S.tela = tela; render(); window.scrollTo(0, 0); }
 
+
+// ---------------- Previsão do tempo (Open-Meteo, gratuito e sem chave) ----------------
+const CLIMA_COD = (c) => c === 0 ? ['☀️', 'Céu limpo'] : c <= 2 ? ['🌤️', 'Poucas nuvens'] : c === 3 ? ['☁️', 'Nublado'] : c <= 48 ? ['🌫️', 'Neblina'] : c <= 57 ? ['🌦️', 'Garoa'] : c <= 67 ? ['🌧️', 'Chuva'] : c <= 77 ? ['🌨️', 'Neve'] : c <= 82 ? ['🌧️', 'Pancadas de chuva'] : ['⛈️', 'Trovoadas'];
+let CLIMA = (() => { try { return JSON.parse(localStorage.getItem('clima') || 'null'); } catch { return null; } })();
+let climaBuscando = false;
+async function buscarClima() {
+  if (climaBuscando || FAZENDA.lat == null) return;
+  if (CLIMA && Date.now() - CLIMA.t < 30 * 60000) return;
+  climaBuscando = true;
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${FAZENDA.lat}&longitude=${FAZENDA.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,precipitation&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max&timezone=America%2FSao_Paulo&forecast_days=4`;
+    const r = await fetch(u); if (!r.ok) throw new Error('clima');
+    CLIMA = { t: Date.now(), d: await r.json() };
+    try { localStorage.setItem('clima', JSON.stringify(CLIMA)); } catch {}
+    if (S.tela === 'inicio') agendarRender();
+  } catch {} finally { climaBuscando = false; }
+}
+function cardClima() {
+  buscarClima();
+  if (!CLIMA?.d?.current) return '';
+  const c = CLIMA.d.current, d = CLIMA.d.daily; const [ic, txt] = CLIMA_COD(c.weather_code);
+  const dia = (i) => i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : new Date(d.time[i] + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  const hora = new Date(CLIMA.t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return `<div class="card clima">
+    <div class="clima-agora"><span class="clima-ic">${ic}</span><div><b>${Math.round(c.temperature_2m)}°C</b><small>${txt} · ${esc(FAZENDA.local)}</small></div></div>
+    <div class="clima-info"><span>💧 Umidade <b>${Math.round(c.relative_humidity_2m)}%</b></span><span>💨 Vento <b>${Math.round(c.wind_speed_10m)} km/h</b></span></div>
+    <div class="clima-dias">${d.time.map((_, i) => `<div><small>${dia(i)}</small><span>${CLIMA_COD(d.weather_code[i])[0]}</span><b>${Math.round(d.temperature_2m_max[i])}° <i>${Math.round(d.temperature_2m_min[i])}°</i></b><small>🌧 ${fmt(d.precipitation_sum[i], 0)} mm</small><small>${d.precipitation_probability_max[i] ?? 0}% de chance</small></div>`).join('')}</div>
+    <small class="cinza-txt">Previsão Open-Meteo · atualizada às ${hora}</small>
+  </div>`;
+}
+
 // ---------------- Telas ----------------
 function alertasLotes() {
   return S.lotes.filter((l) => l.validade && diasPara(l.validade) <= 90).sort((a, b) => a.validade.localeCompare(b.validade));
@@ -286,6 +317,7 @@ function telaInicio() {
     <div class="painel-dia">
       ${resumo.length ? resumo.join('') : '<div class="res ok"><b>✓</b><span>Tudo em dia, nenhum alerta agora</span></div>'}
     </div>
+    ${cardClima()}
     ${podeLancar() ? `<h4 class="titulo-sec">O que você vai fazer?</h4>
     <div class="tiles">
       ${tile('ler-foto', '📷', 'Lançar por foto', 'destaque')}

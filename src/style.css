@@ -206,3 +206,17 @@ label.check input { width: auto; }
 .opcao b { display: block; font-size: 15px; } .opcao small { display: block; color: var(--cinza); font-size: 12px; margin-top: 2px; }
 .opcao.ativa { border-color: var(--verde2); background: #eef7e8; }
 .chips.quebra { flex-wrap: wrap; overflow: visible; padding: 2px 0; }
+/* Previsão do tempo */
+.card.clima { background: linear-gradient(160deg, #eaf4fb, #fff 70%); }
+.clima-agora { display: flex; align-items: center; gap: 12px; }
+.clima-ic { font-size: 40px; line-height: 1; }
+.clima-agora b { display: block; font-size: 28px; color: #1f4f78; line-height: 1.1; }
+.clima-agora small { color: var(--cinza); font-size: 13px; }
+.clima-info { display: flex; gap: 16px; margin: 10px 0; font-size: 13px; color: var(--cinza); }
+.clima-info b { color: var(--texto); }
+.clima-dias { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 6px; }
+.clima-dias div { background: #fff; border-radius: 10px; padding: 8px 4px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.clima-dias small { display: block; font-size: 11px; color: var(--cinza); }
+.clima-dias small:first-child { text-transform: capitalize; }
+.clima-dias span { display: block; font-size: 22px; margin: 2px 0; }
+.clima-dias b { font-size: 14px; } .clima-dias i { font-style: normal; font-weight: 400; color: var(--cinza); }

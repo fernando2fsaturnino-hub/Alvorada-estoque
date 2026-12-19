@@ -13,6 +13,8 @@ export const firebaseConfig = {
 export const FAZENDA = {
   nome: "Fazenda Alvorada",
   local: "Guaraí – TO",
+  // Ponto usado na previsão do tempo da tela inicial (por enquanto, a cidade de Guaraí)
+  lat: -8.8347, lon: -48.5106,
   proprietario: "João Woicikoski",
   responsavel: "Eng. Agr. Fernando Ferreira Saturnino – AgroSatur Consultoria"
 };
