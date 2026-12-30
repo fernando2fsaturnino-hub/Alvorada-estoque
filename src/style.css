@@ -91,6 +91,13 @@ main { padding: 12px 12px 96px; max-width: 760px; margin: 0 auto; }
 .aplic-cab { display: flex; justify-content: space-between; }
 .aplic ul { margin: 8px 0; padding-left: 18px; font-size: 14px; }
 .aplic small { display: block; color: var(--cinza); font-size: 12px; }
+.lote-ap { cursor: pointer; } .lote-ap:active { background: #f7fbf4; }
+.lote-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.lote-cab b { font-size: 18px; color: var(--verde); min-width: 0; overflow-wrap: anywhere; } .lote-cab .tag { font-size: 13px; } .lote-cab .tag small { color: inherit; font-size: 11px; }
+.lote-ult + .lote-ult { border-top: 1px solid var(--borda); padding-top: 8px; }
+.lote-ver { border-top: 1px solid #f0f3ee; margin-top: 8px; padding-top: 10px; color: var(--verde2); font-weight: 600; font-size: 14px; }
+.lote-dica { margin: -6px 4px 10px; }
+.aplic.ultima { border: 2px solid var(--lima); } .aplic.ultima .aplic-cab { margin-top: 6px; }
 .item-aplic { display: grid; grid-template-columns: 1fr 92px; gap: 6px; margin-bottom: 8px; }
 .item-aplic .cons { grid-column: 1 / -1; font-size: 12px; color: var(--verde2); margin-top: -4px; }
 

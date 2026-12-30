@@ -203,7 +203,7 @@ function iniciarDados() {
   ouvir(collection(db, 'produtos'), 'produtos', ord);
   ouvir(collection(db, 'lotes'), 'lotes');
   ouvir(query(collection(db, 'movimentos'), orderBy('data', 'desc'), limit(800)), 'movs');
-  ouvir(query(collection(db, 'aplicacoes'), orderBy('data', 'desc'), limit(300)), 'aplic');
+  ouvir(query(collection(db, 'aplicacoes'), orderBy('data', 'desc'), limit(1000)), 'aplic');
   ouvir(query(collection(db, 'combustivel'), orderBy('data', 'desc'), limit(800)), 'comb');
   ouvir(collection(db, 'maquinas'), 'maquinas', ord);
   ouvir(collection(db, 'talhoes'), 'talhoes', ord);
@@ -251,7 +251,7 @@ function render() {
   ligarEventos();
   window.scrollTo(0, y);
 }
-function irPara(tela) { S.tela = tela; render(); window.scrollTo(0, 0); }
+function irPara(tela) { S.tela = tela; S.loteAplic = null; render(); window.scrollTo(0, 0); }
 
 
 // ---------------- Previsão do tempo (Open-Meteo, gratuito e sem chave) ----------------
@@ -386,7 +386,68 @@ function telaEstoque() {
         <div class="qtd ${(p.qtd || 0) <= 0 ? 'zero' : ''}">${fmt(p.qtd, 2)}<small>${esc(p.unid)}</small></div></div>`;
     }).join('') || '<div class="vazio">Nenhum produto encontrado.</div>'}</div>`;
 }
+// ---------------- Aplicações por lote ----------------
+// A aba mostra um cartão por lote com a última aplicação; tocando no lote, abrem todas as aplicações dele.
+// O histórico pode ter dois lotes no mesmo lançamento ("Lote 11 + 5B"): ele aparece em cada um dos dois.
+const chaveTalhao = (n) => slug(String(n || '')).replace(/(^|-)0+(?=\d)/g, '$1').replace(/-/g, '');
+function lotesDaAplic(a, porChave) {
+  const nome = (a.talhao || '').trim() || 'Sem lote informado';
+  const achar = (n) => porChave.get(chaveTalhao(n));
+  if (achar(nome)) return [achar(nome)];
+  const partes = nome.split(/\s*[+\/]\s*|\s+e\s+/i).filter(Boolean);
+  if (partes.length > 1) {
+    const pref = (partes[0].match(/^[^\d]+/) || [''])[0];
+    const ls = partes.map((x) => achar(x) || achar(pref + x));
+    if (ls.every(Boolean)) return [...new Set(ls)];
+  }
+  porChave.set(chaveTalhao(nome), nome);
+  return [nome];
+}
+function aplicPorLote() {
+  const porChave = new Map(S.talhoes.map((t) => [chaveTalhao(t.nome), t.nome]));
+  const grupos = new Map();
+  const hora = (a) => a.criadoEm?.toMillis?.() ?? (a.historico ? 0 : Infinity);
+  [...S.aplic].sort((a, b) => (b.data || '').localeCompare(a.data || '') || (hora(b) > hora(a) ? 1 : hora(b) < hora(a) ? -1 : 0))
+    .forEach((a) => lotesDaAplic(a, porChave).forEach((l) => { if (!grupos.has(l)) grupos.set(l, []); grupos.get(l).push(a); }));
+  return grupos;
+}
+const haDias = (iso) => { const d = -diasPara(iso); return !iso || isNaN(d) || d < 0 ? '' : d === 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`; };
+const dadosAplic = (a) => [a.operador, a.maquina, a.vazao ? fmt(a.vazao) + ' L/ha' : ''].filter(Boolean).map(esc).join(' · ');
+const itensAplic = (a) => `<ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>`;
+function cartaoAplic(a, ultima) {
+  return `<div class="card aplic ${ultima ? 'ultima' : ''}" data-aplic="${a.id}">
+      ${ultima ? '<span class="tag verde">Última aplicação</span>' : ''}
+      <div class="aplic-cab"><b>${dataBR(a.data)} · ${esc(a.talhao)}</b><span>${fmt(a.area, 1)} ha</span></div>
+      <small>${dadosAplic(a)}</small>
+      ${itensAplic(a)}
+      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}${a.fotoId ? `<button class="mini" data-op-foto="${a.fotoId}">📷 foto</button>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
+      ${podeCorrigir() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : podeLancar() ? (S.solic.some((x) => x.alvoId === a.id) ? '<small class="cinza-txt">Pedido enviado – aguardando quem tem permissão</small>' : `<button class="mini" data-pedir-exc="aplicacao|${a.id}">Pedir exclusão</button>`) : ''}
+    </div>`;
+}
+function listaPorLote() {
+  const grupos = aplicPorLote();
+  if (!grupos.size) return '<div class="vazio">Nenhuma aplicação registrada.</div>';
+  const sem = S.talhoes.filter((t) => !grupos.has(t.nome)).map((t) => t.nome);
+  return `<h2>Última aplicação de cada lote</h2><p class="cinza-txt lote-dica">Toque no lote para ver todas as aplicações dele.</p>
+    <div class="lista">${[...grupos].map(([lote, as]) => {
+      const ult = as.filter((a) => a.data === as[0].data);
+      return `<div class="card aplic lote-ap" data-lote-aplic="${esc(lote)}" role="button" tabindex="0">
+      <div class="lote-cab"><b>${esc(lote)}</b><span class="tag verde">${dataBR(as[0].data)}${haDias(as[0].data) ? `<small>${haDias(as[0].data)}</small>` : ''}</span></div>
+      ${ult.map((a) => `<div class="lote-ult"><small>${[fmt(a.area, 1) + ' ha', dadosAplic(a)].filter(Boolean).join(' · ')}</small>${itensAplic(a)}${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}</div>`).join('')}
+      <div class="lote-ver">${as.length > 1 ? `Ver as ${as.length} aplicações` : 'Ver a aplicação'} ›</div>
+    </div>`; }).join('')}</div>
+    ${sem.length ? `<p class="cinza-txt lote-dica">Sem aplicação lançada: ${sem.map(esc).join(', ')}.</p>` : ''}`;
+}
+function telaLoteAplic(lote, as) {
+  const t = S.talhoes.find((x) => x.nome === lote);
+  return `<button class="voltar" data-voltar-lotes>‹ Voltar</button><h2>${esc(lote)}${t?.area ? ` · ${fmt(t.area, 2)} ha` : ''}</h2>
+    <p class="cinza-txt lote-dica">${as.length} ${as.length > 1 ? 'aplicações, da mais nova para a mais antiga' : 'aplicação'}</p>
+    <div class="lista">${as.map((a) => cartaoAplic(a, a.data === as[0].data)).join('')}</div>`;
+}
+function abrirLote(lote) { S.yLotes = window.scrollY; S.loteAplic = lote; render(); window.scrollTo(0, 0); }
+function voltarLotes() { S.loteAplic = null; render(); window.scrollTo(0, S.yLotes || 0); }
 function telaAplicacoes() {
+  if (S.loteAplic) { const as = aplicPorLote().get(S.loteAplic); if (as) return telaLoteAplic(S.loteAplic, as); S.loteAplic = null; }
   const temHist = S.aplic.some((a) => a.historico);
   return `${isAdmin() ? '<button class="btn primario largo" data-rec-nova>📋 Lançar recomendação</button>' : ''}${REC.cartao()}${podeLancar() ? `<button class="btn primario largo" data-acao="iniciar-operacao">▶️ Iniciar aplicação no talhão (foto)</button><button class="btn largo" data-acao="nova-aplicacao">🚜 Registrar nova aplicação</button><button class="btn largo" data-acao="ler-foto">🤖 Lançar pela foto do caderno</button>` : ''}
     ${listaOperacoes()}
@@ -395,13 +456,7 @@ function telaAplicacoes() {
       <p class="cinza-txt">Ou abra o arquivo, copie todo o texto e cole aqui:</p>
       <textarea id="txtAplic" rows="3" placeholder="Cole aqui o conteúdo do arquivo de aplicações"></textarea>
       <button class="btn" data-importar-aplic-texto>Importar texto colado</button></div>` : ''}
-    <div class="lista">${S.aplic.map((a) => `<div class="card aplic" data-aplic="${a.id}">
-      <div class="aplic-cab"><b>${dataBR(a.data)} · ${esc(a.talhao)}</b><span>${fmt(a.area, 1)} ha</span></div>
-      <small>${esc(a.operador || '')}${a.maquina ? ' · ' + esc(a.maquina) : ''}${a.vazao ? ' · ' + fmt(a.vazao) + ' L/ha' : ''}</small>
-      <ul>${(a.itens || []).map((i) => `<li>${esc(i.produtoNome)} – ${i.dose ? fmt(i.dose, 3) + ' ' + esc(i.unid) + '/ha' : 'complemento'} <b>(${fmt(i.consumo, 2)} ${esc(i.unid)})</b></li>`).join('')}</ul>
-      ${a.obs ? `<small>Obs.: ${esc(a.obs)}</small>` : ''}${a.fotoId ? `<button class="mini" data-op-foto="${a.fotoId}">📷 foto</button>` : ''}<small class="cinza-txt">${a.historico ? 'Histórico da planilha AgroSatur (baixa já feita no estoque)' : 'Lançado por ' + esc(a.usuarioNome || '')}</small>
-      ${podeCorrigir() ? `<button class="mini perigo" data-excluir-aplic="${a.id}">${a.historico ? 'Excluir do histórico' : 'Excluir e devolver ao estoque'}</button>` : podeLancar() ? (S.solic.some((x) => x.alvoId === a.id) ? '<small class="cinza-txt">Pedido enviado – aguardando quem tem permissão</small>' : `<button class="mini" data-pedir-exc="aplicacao|${a.id}">Pedir exclusão</button>`) : ''}
-    </div>`).join('') || '<div class="vazio">Nenhuma aplicação registrada.</div>'}</div>`;
+    ${listaPorLote()}`;
 }
 function consumoMaquinas() {
   // L/h entre abastecimentos com horímetro, por máquina
@@ -1928,6 +1983,8 @@ function ligarEventos() {
   $app.querySelectorAll('[data-pend-ler]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendLer); if (p) lerPendente(p); });
   $app.querySelectorAll('[data-finalizar-op]').forEach((b) => b.onclick = () => finalizarOperacao(b.dataset.finalizarOp));
   $app.querySelectorAll('[data-lancar-op]').forEach((b) => b.onclick = () => lancarDaOperacao(b.dataset.lancarOp));
+  $app.querySelectorAll('[data-lote-aplic]').forEach((b) => { b.onclick = () => abrirLote(b.dataset.loteAplic); b.onkeydown = (e) => { if (e.key === 'Enter') abrirLote(b.dataset.loteAplic); }; });
+  const vl = $app.querySelector('[data-voltar-lotes]'); if (vl) vl.onclick = voltarLotes;
   $app.querySelectorAll('[data-op-foto]').forEach((b) => b.onclick = () => verFoto(b.dataset.opFoto, 'Foto da operação'));
   $app.querySelectorAll('[data-excluir-op]').forEach((b) => b.onclick = () => excluirOperacao(b.dataset.excluirOp));
   $app.querySelectorAll('[data-pend-foto]').forEach((b) => b.onclick = () => { const p = S.pend.find((x) => x.id === b.dataset.pendFoto); if (p) verFoto(p.fotoId, 'Foto enviada', isAdmin() ? { txt: '🗑️ Descartar esta foto', fn: () => descartarPendente(p) } : null); });
@@ -1978,6 +2035,7 @@ import('@capacitor/app').then(({ App }) => {
   App.addListener('backButton', () => {
     const md = document.querySelector('.modal');
     if (md) { md.remove(); document.body.classList.remove('travado'); render(); return; }
+    if (S.tela === 'aplicacoes' && S.loteAplic) { voltarLotes(); return; }
     if (S.tela !== 'inicio') { irPara(['vencimentos', 'historico', 'usuarios', 'cadastros'].includes(S.tela) ? 'mais' : 'inicio'); return; }
     App.exitApp();
   });
