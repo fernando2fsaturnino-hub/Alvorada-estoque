@@ -2,7 +2,7 @@
 // O administrador lança a recomendação para um ou mais lotes (cada lote com a sua data) e o app já mostra
 // se o estoque cobre os volumes. O operador vê a lista "Aplicações a fazer", toca em Feito, anota o que mudou
 // (observação, produto acrescentado) e conclui: a aplicação é registrada e o estoque baixa, com ou sem internet.
-// Cada lote é um registro (status pendente/feita). O estoque só baixa na conclusão.
+// Cada lote é um registro (status pendente/feita). O estoque só baixa na conclusão. Editar mexe na recomendação inteira: lote desmarcado é apagado, lote novo é criado.
 // Este arquivo é igual nos apps Grandoagro, Alvorada e NSG; o que muda entre eles chega pelo ctx.
 import { imagemRecomendacao, doseTxt, dividirTanques } from './imagem-recomendacao.js';
 import { entregar } from './relatorios.js';
@@ -55,14 +55,14 @@ export function criarRecomendacoes(ctx) {
             <small class="cinza-txt">Recomendado por ${esc(r.usuarioNome || '')}</small>
             <button class="btn largo rec-img" data-rec-img="${r.id}">🖼️ Ver recomendação completa</button>
             ${podeLancar() ? `<button class="btn primario largo" data-rec-feito="${r.id}">✅ Feito</button>` : ''}
-            ${isAdmin() ? `<div class="rec-adm"><button class="mini" data-rec-mais-lote="${r.id}">➕ fazer em mais talhões</button><button class="mini" data-rec-editar="${r.id}">✏️ editar</button><button class="mini perigo" data-rec-cancelar="${r.id}">cancelar recomendação</button></div>` : ''}
+            ${isAdmin() ? `<div class="rec-adm"><button class="mini" data-rec-mais-lote="${r.id}">➕ fazer em mais talhões</button><button class="mini" data-rec-editar="${r.id}">✏️ editar (lotes, doses, data)</button><button class="mini perigo" data-rec-cancelar="${r.id}">cancelar recomendação</button></div>` : ''}
           </div>` : ''}</div>`; }).join('')}
     </div>`;
   }
 
   // Linhas de produto + dose, usadas no lançamento e na conclusão. A dose pode ser em mL/g ou L/kg:
   // enquanto a pessoa não escolhe, número abaixo de 10 vale L ou kg e de 10 para cima vale mL ou g.
-  function linhasProduto(form, caixa, { novo = false, ordem = false, pref = '', porTalhao = false } = {}) {
+  function linhasProduto(form, caixa, { novo = false, ordem = false, pref = '', porTalhao = false, zeroSai = false } = {}) {
     let n = 0;
     const els = () => [...caixa.querySelectorAll('[data-rl]')].map((el) => { const i = el.dataset.rl; return { el, sel: form[pref + 'p' + i], d: form[pref + 'd' + i], u: form[pref + 'u' + i], c: el.querySelector('[data-rc]') }; });
     const unidades = (x) => { const p = prodPorId(x.sel.value); const un = p?.unid || 'L';
@@ -75,8 +75,8 @@ export function criarRecomendacoes(ctx) {
     // Dose diferente em cada talhão: x.el._pl = { talhão: texto digitado }. Vazio pede preenchimento; 0 = não vai naquele talhão.
     let nomesPl = [];
     const quadroPl = (x) => {
-      const bt = x.el.querySelector('[data-pl-abre]'); if (!bt) return; const liga = !!x.el._pl && nomesPl.length > 1;
-      bt.hidden = nomesPl.length < 2; bt.textContent = x.el._pl ? 'usar dose única' : 'dose por talhão'; x.d.disabled = liga; x.d.placeholder = liga ? 'abaixo' : 'dose';
+      const bt = x.el.querySelector('[data-pl-abre]'); if (!bt) return; const liga = !!x.el._pl && nomesPl.length > 0;
+      bt.hidden = nomesPl.length < 2 && !x.el._pl; bt.textContent = x.el._pl ? 'usar dose única' : 'dose por talhão'; x.d.disabled = liga; x.d.placeholder = liga ? 'abaixo' : 'dose';
       const cx = x.el.querySelector('[data-pl]'); const chave = liga ? nomesPl.join('|') : ''; if (cx.dataset.chave === chave) return; cx.dataset.chave = chave;
       cx.innerHTML = !liga ? '' : `<small>Dose em cada talhão (0 = não vai):</small>${nomesPl.map((n) => `<label><span>${esc(n)}</span><input inputmode="decimal" data-pl-n="${esc(n)}" value="${esc(x.el._pl[n] ?? '')}"></label>`).join('')}`;
       cx.querySelectorAll('[data-pl-n]').forEach((i) => { i.oninput = () => { x.el._pl[i.dataset.plN] = i.value; }; });
@@ -103,14 +103,14 @@ export function criarRecomendacoes(ctx) {
       const itens = [];
       for (const x of els()) {
         const p = prodPorId(x.sel.value); const d = dose(x);
-        const pl = x.el._pl && nomesPl.length > 1 ? x.el._pl : null;
+        const pl = x.el._pl && nomesPl.length > 0 ? x.el._pl : null;
         if (avisar && !p && (x.d.value.trim() || digitado(x) || pl)) { toast('Escolha o produto na lista ou apague a linha', 'erro'); return null; }
         const arred = (y) => Math.round(y * 1e6) / 1e6;
         if (p && pl) {
           const falta = nomesPl.find((k) => !(num(pl[k]) >= 0)); if (avisar && falta) { toast(`${p.nome}: informe a dose no ${falta} (0 se não vai)`, 'erro'); return null; }
           const doses = Object.fromEntries(nomesPl.map((k) => [k, arred((num(pl[k]) || 0) / fator(x))]));
           if (Object.values(doses).some((y) => y > 0)) itens.push({ produtoId: p.id, produtoNome: p.nome, unid: p.unid, dose: 0, porLote: doses });
-          else if (avisar) { toast(`Informe a dose de ${p.nome}`, 'erro'); return null; }
+          else if (avisar && !zeroSai) { toast(`Informe a dose de ${p.nome}`, 'erro'); return null; }
           continue;
         }
         if (avisar && p && !(d > 0)) { toast(`Informe a dose de ${p.nome}`, 'erro'); return null; }
@@ -118,7 +118,7 @@ export function criarRecomendacoes(ctx) {
       }
       return itens;
     };
-    const consumo = (ts) => els().forEach((x) => { unidades(x); const p = prodPorId(x.sel.value); const d = dose(x); const pl = x.el._pl && nomesPl.length > 1 ? x.el._pl : null;
+    const consumo = (ts) => els().forEach((x) => { unidades(x); const p = prodPorId(x.sel.value); const d = dose(x); const pl = x.el._pl && nomesPl.length > 0 ? x.el._pl : null;
       const area = ts.reduce((a, t) => a + (t.area > 0 ? t.area : 0), 0); const tot = pl ? ts.reduce((a, t) => a + (t.area > 0 ? (num(pl[t.nome]) || 0) / fator(x) * t.area : 0), 0) : 0;
       x.c.textContent = p && pl && tot > 0 ? `Total = ${fmt(tot, 2)} ${p.unid}` : p && d > 0 && area > 0 ? `${doseTxt(d, p.unid)}/ha = ${fmt(d * area, 2)} ${p.unid}` : p ? `Tem ${fmt(p.qtd, 2)} ${p.unid} em estoque` : ''; });
     const limpar = () => { caixa.innerHTML = ''; };
@@ -127,15 +127,26 @@ export function criarRecomendacoes(ctx) {
 
   // ---------- Imagem no modelo AgroSatur (para o WhatsApp) ----------
   // todos os talhões lançados juntos, cada um com a sua dose; a ordem de mistura é a do lançamento
-  function itensDaImagem(rs) {
-    const chaves = rs.map((x) => { const c = {}; return (x.itens || []).map((it) => ({ it, k: it.produtoId + '#' + (c[it.produtoId] = (c[it.produtoId] || 0) + 1) })); });
+  function ordemDosItens(chaves) {
     let ordem = [];
     if (chaves.every((l) => l.every(({ it }) => it.pos !== undefined))) ordem = chaves.flat().sort((a, b) => a.it.pos - b.it.pos).map((x) => x.k);
     else [...chaves].sort((a, b) => b.length - a.length).forEach((l) => l.forEach((x, i) => { if (!ordem.includes(x.k)) ordem.splice(i ? ordem.indexOf(l[i - 1].k) + 1 : 0, 0, x.k); }));
-    return [...new Set(ordem)].map((k) => {
+    return [...new Set(ordem)];
+  }
+  function itensDaImagem(rs) {
+    const chaves = rs.map((x) => { const c = {}; return (x.itens || []).map((it) => ({ it, k: it.produtoId + '#' + (c[it.produtoId] = (c[it.produtoId] || 0) + 1) })); });
+    return ordemDosItens(chaves).map((k) => {
       const it = chaves.flat().find((x) => x.k === k).it; const p = prodPorId(it.produtoId); const ativo = String(p?.ativo || '').replace(/\s*\(?\d[\d.,]*\s*(g|mg|mL|L|kg)\s*\/\s*(L|kg)\)?/gi, '').replace(/\s+/g, ' ').trim();
       return { nome: it.produtoNome + (p?.marca ? ` (${p.marca})` : ''), curto: it.produtoNome, detalhe: [ativo, p?.segmento?.toLowerCase()].filter(Boolean).join(' · '), unid: it.unid,
         doses: Object.fromEntries(rs.map((x, i) => [x.talhao, chaves[i].find((y) => y.k === k)?.it.dose || 0])) };
+    });
+  }
+  function itensDoGrupo(rs) {
+    if (rs.length === 1) return rs[0].itens || [];
+    const chaves = rs.map((x) => { const c = {}; return (x.itens || []).map((it) => ({ it, k: it.produtoId + '#' + (c[it.produtoId] = (c[it.produtoId] || 0) + 1) })); });
+    return ordemDosItens(chaves).map((k) => {
+      const doses = rs.map((x, i) => chaves[i].find((y) => y.k === k)?.it.dose || 0); const it = chaves.flat().find((x) => x.k === k).it;
+      return doses.every((d) => d === doses[0]) ? { ...it } : { ...it, dose: '', pl: Object.fromEntries(rs.map((x, i) => [x.talhao, doses[i]])) };
     });
   }
   async function verImagem(rs) {
@@ -146,37 +157,42 @@ export function criarRecomendacoes(ctx) {
         lotes: rs.map((x) => ({ nome: x.talhao, area: x.area, data: x.data })), itens: itensDaImagem(rs), vazao: r.vazao || 0, tanque: r.tanque || 0,
         logo: doFernando ? './logo-agrosatur.png' : fz.logo,
         // só sai assinada pela AgroSatur a recomendação que o próprio Fernando lançou
-        assinatura: doFernando ? [['Eng. Agr. Fernando Ferreira Saturnino', 'CREA 334164/D-TO – AgroSatur Consultoria'], ['(63) 99918-1922', 'agrosaturconsultoria@gmail.com']] : [['Lançado por ' + (r.usuarioNome || ''), fz.nome], []] });
+        assinatura: doFernando ? [['Eng. Agr. Fernando Ferreira Saturnino', 'CREA 334164/D-TO – AgroSatur Consultoria'], ['(63) 99918-1922', 'agrosaturconsultoria@gmail.com']] : [['Lançado por ' + (r.usuarioNome || '') + (r.editadoPor && r.editadoPor !== r.usuarioNome ? ' · alterado por ' + r.editadoPor : ''), fz.nome], []] });
     } catch (e) { console.error(e); return toast('Não foi possível montar a imagem', 'erro'); }
     const url = URL.createObjectURL(blob);
-    const { form } = modal('🖼️ Recomendação', `<img class="rec-prev" src="${url}" alt="Recomendação de aplicação"><button class="btn primario largo">📤 Enviar no WhatsApp ou salvar</button>${r.fotoId ? '<button type="button" class="btn largo" data-rec-orig>📎 Ver a imagem original enviada</button>' : ''}`, () => {
+    const { form, fechar } = modal('🖼️ Recomendação', `<img class="rec-prev" src="${url}" alt="Recomendação de aplicação"><button class="btn primario largo">📤 Enviar no WhatsApp ou salvar</button>${isAdmin() && r.id ? '<button type="button" class="btn largo" data-rec-corrigir>✏️ Editar lotes, produtos ou data</button>' : ''}${r.fotoId ? '<button type="button" class="btn largo" data-rec-orig>📎 Ver a imagem original enviada</button>' : ''}`, () => {
       const nome = `Recomendacao ${fz.curto || fz.nome} ${rs.map((x) => x.talhao).join(' ')}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 90) + '.png';
       entregar(blob, nome, 'Recomendação de aplicação', ehApp()).catch((e) => { console.error(e); toast('Não foi possível enviar a imagem', 'erro'); });
       return false;
     });
     const orig = form.querySelector('[data-rec-orig]'); if (orig) orig.onclick = () => verFoto(r.fotoId, 'Recomendação enviada');
+    const cor = form.querySelector('[data-rec-corrigir]'); if (cor) cor.onclick = () => { fechar(); lancar(r.id); };
     form.querySelector('img').onclick = () => window.open(url, '_blank');
   }
   const doGrupo = (r) => { const k = (x) => JSON.stringify([x.grupo || x.id, x.titulo, x.estagio, x.vazao, x.tanque, x.maquina, x.obs]); return lista().filter((x) => k(x) === k(r)).sort((a, b) => (a.ordem || 0) - (b.ordem || 0)); };
   const mesmaCalda = (r) => { const k = (x) => JSON.stringify([x.grupo || x.id, x.titulo, x.estagio, x.vazao, x.tanque, x.maquina, x.obs, (x.itens || []).map((i) => [i.produtoId, i.dose])]); return lista().filter((x) => k(x) === k(r)); };
 
   // ---------- Lançar (ou editar) a recomendação ----------
+  // id: edita a recomendação inteira (todos os lotes ainda não feitos): dá para tirar e incluir lote
   // idBase: repete uma recomendação que já existe em outros talhões
   function lancar(id = null, idBase = null) {
     if (!isAdmin()) return;
     const r = id ? S.recs.find((x) => x.id === id) : null; if (id && !r) return;
     const base0 = idBase ? S.recs.find((x) => x.id === idBase) : null; if (idBase && !base0) return; const v = r || base0;
+    // lotes desta recomendação que ainda estão esperando (um registro por talhão)
+    const grupoR = !r ? [] : doGrupo(r).filter((x, i, l) => x.id === r.id || (x.talhao !== r.talhao && l.findIndex((y) => y.talhao === x.talhao) === i));
+    const doGrupoR = (nome) => grupoR.find((x) => x.talhao === nome);
     // vazão, tanque e máquina da última recomendação lançada neste aparelho, por fazenda
     const chaveP = 'rec-padrao:' + (fazenda().id || ''); let padrao = {}; try { padrao = JSON.parse(localStorage.getItem(chaveP) || '{}') || {}; } catch {}
-    const { form } = modal(r ? 'Editar recomendação – ' + esc(r.talhao) : base0 ? 'Mesma recomendação em mais talhões' : '📋 Lançar recomendação', `
-      ${base0 ? `<p class="cinza-txt">Produtos e doses iguais aos do <b>${esc(base0.talhao)}</b>. Marque os outros talhões e lance.</p>` : r ? '' : `<label class="btn largo">🖼️ Já tenho a imagem pronta: preencher por ela<input type="file" accept="image/*" data-rec-foto hidden></label>
+    const { form } = modal(r ? '✏️ Editar recomendação' : base0 ? 'Mesma recomendação em mais talhões' : '📋 Lançar recomendação', `
+      ${base0 ? `<p class="cinza-txt">Produtos e doses iguais aos do <b>${esc(base0.talhao)}</b>. Marque os outros talhões e lance.</p>` : r ? '<p class="cinza-txt">Para tirar um lote, <b>desmarque</b>. Para incluir, <b>marque</b>. O que mudar vale para todos os lotes marcados. Lote que já foi feito não muda.</p>' : `<label class="btn largo">🖼️ Já tenho a imagem pronta: preencher por ela<input type="file" accept="image/*" data-rec-foto hidden></label>
       <div data-rec-lida></div>
       <p class="cinza-txt">Ou monte aqui, com os produtos do estoque da fazenda. No final o app gera a recomendação no modelo padrão, pronta para o WhatsApp.</p>`}
       <label>Qual aplicação?<select name="tipoAp"></select></label>
       <label data-outra hidden>Nome da aplicação<input name="titulo" placeholder="Ex.: adubação foliar"></label>
       <div class="dupla"><label>Data para fazer<input type="date" name="data" value="${v?.data || hoje()}" required></label>
       <label>Estágio (opcional)<input name="estagio" placeholder="Ex.: V8–Vn" value="${esc(v?.estagio || '')}"></label></div>
-      ${r ? `<label>Área (ha)<input name="area" inputmode="decimal" value="${numBR(r.area)}" required></label>` : blocoTalhoes([])}
+      ${blocoTalhoes(grupoR.map((x) => ({ nome: x.talhao, area: x.area })))}
       <div data-rec-datas></div>
       <h4>Produtos da calda <small>(dose por hectare, na ordem de mistura)</small></h4>
       <div data-rec-itens></div>
@@ -189,7 +205,7 @@ export function criarRecomendacoes(ctx) {
       <div data-rec-estoque></div>
       <button class="btn primario largo">${r ? 'Salvar alterações' : 'Lançar recomendação'}</button>`, (f) => {
       const titulo = form.tipoAp.value === 'outra' ? form.titulo.value.trim() : form.tipoAp.value; if (!titulo) { toast(form.tipoAp.value ? 'Digite o nome da aplicação' : 'Escolha qual é a aplicação', 'erro'); return false; }
-      const marcados = lotes(); if (!marcados.length) { toast('Marque pelo menos um lote', 'erro'); return false; }
+      const marcados = lotes(); if (!marcados.length) { toast(r ? 'Marque pelo menos um lote. Para apagar tudo, use "cancelar recomendação"' : 'Marque pelo menos um lote', 'erro'); return false; }
       const semArea = marcados.find((t) => !(t.area > 0)); if (semArea) { toast(`Informe a área de ${semArea.nome}`, 'erro'); return false; }
       const semData = marcados.find((t) => !t.data); if (semData) { toast(`Informe a data de ${semData.nome}`, 'erro'); return false; }
       const itens = linhas.ler(true); if (!itens) return false;
@@ -197,17 +213,27 @@ export function criarRecomendacoes(ctx) {
       const { ts, repetidos } = separar(marcados, itens);
       if (!ts.length) { toast('Esses lotes já estão com esta recomendação lançada', 'erro'); return false; }
       const vazio = ts.find((t) => !itensDo(itens, t).length); if (vazio) { toast(`Nenhum produto com dose no ${vazio.nome}`, 'erro'); return false; }
+      const saem = grupoR.filter((x) => !ts.some((t) => t.nome === x.talhao));
+      if (r && grupoR.some((x) => !S.recs.some((o) => o.id === x.id && o.status === 'pendente'))) { toast('Um destes lotes acabou de ser concluído ou cancelado. Feche e abra a edição de novo.', 'erro'); return false; }
+      if (saem.length && !confirm(`Tirar da recomendação: ${saem.map((x) => x.talhao).join(', ')}?\n\nSai da lista do operador. O estoque não muda.`)) return false;
       const falta = balanco(ts, itens).filter((x) => x.falta > 0);
-      if (falta.length && !confirm('Falta produto no estoque:\n\n' + falta.map((x) => `${x.nome}: faltam ${fmt(x.falta, 2)} ${x.unid}`).join('\n') + '\n\nLançar a recomendação mesmo assim?')) return false;
+      if (falta.length && !confirm('Falta produto no estoque:\n\n' + falta.map((x) => `${x.nome}: faltam ${fmt(x.falta, 2)} ${x.unid}`).join('\n') + (r ? '\n\nSalvar mesmo assim?' : '\n\nLançar a recomendação mesmo assim?'))) return false;
       const base = { titulo, estagio: (f.get('estagio') || '').trim(), vazao: num(f.get('vazao')) || null, tanque: num(f.get('tanque')) || null, maquina: f.get('maquina') || '', operador: (f.get('operador') || '').trim(), obs: (f.get('obs') || '').trim() };
       const doc1 = (t) => ({ ...base, data: t.data, area: t.area, itens: itensDo(itens, t) });
       const b = novoLote(); const novos = [];
-      if (form.tipoAp.value === 'outra' && !tipos().some((t) => chaveTipo(t) === chaveTipo(titulo))) b.set(dc('config', 'tiposAplicacao'), { lista: [...(S.tiposAp || []), titulo].slice(-40) }, { merge: true }); const fotoId = foto ? salvarFoto(b, foto, { tipo: 'recomendacao' }) : base0?.fotoId || ''; const grupo = base0?.grupo || repetidos[0]?.grupo || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      if (r) b.update(dc('recomendacoes', r.id), { ...doc1(ts[0]), editadoPor: quem().usuarioNome, editadoEm: serverTimestamp() });
-      else ts.forEach((t, i) => { const x = { ...doc1(t), talhao: t.nome, ordem: i, grupo, status: 'pendente', assinaAgroSatur: ehDono(), ...(fotoId ? { fotoId } : {}), ...quem() }; novos.push(x); b.set(novoDoc(col('recomendacoes')), { ...x, criadoEm: serverTimestamp() }); });
+      if (form.tipoAp.value === 'outra' && !tipos().some((t) => chaveTipo(t) === chaveTipo(titulo))) b.set(dc('config', 'tiposAplicacao'), { lista: [...(S.tiposAp || []), titulo].slice(-40) }, { merge: true }); const fotoId = foto ? salvarFoto(b, foto, { tipo: 'recomendacao' }) : v?.fotoId || ''; const grupo = v?.grupo || repetidos[0]?.grupo || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      // só o Fernando mantém a assinatura da AgroSatur ao alterar; alterada por outra pessoa, sai sem ela
+      const assina = r ? !!r.assinaAgroSatur && ehDono() : ehDono();
+      ts.forEach((t, i) => {
+        const ja = doGrupoR(t.nome);
+        if (ja) { const x = { ...doc1(t), ordem: i, grupo, assinaAgroSatur: assina, editadoPor: quem().usuarioNome }; novos.push({ ...ja, ...x }); b.update(dc('recomendacoes', ja.id), { ...x, editadoEm: serverTimestamp() }); return; }
+        const x = { ...doc1(t), talhao: t.nome, ordem: i, grupo, status: 'pendente', assinaAgroSatur: assina, ...(fotoId ? { fotoId } : {}), ...quem() };
+        novos.push(x); b.set(novoDoc(col('recomendacoes')), { ...x, criadoEm: serverTimestamp() });
+      });
+      saem.forEach((x) => b.delete(dc('recomendacoes', x.id)));
       try { localStorage.setItem(chaveP, JSON.stringify({ vazao: base.vazao, tanque: base.tanque, maquina: base.maquina })); } catch {}
       gravar(b, r ? 'Recomendação alterada' : `Recomendação lançada para ${ts.length > 1 ? ts.length + ' lotes' : ts[0].nome}`,
-        'Não salvou: este lote já foi concluído ou você não tem permissão');
+        'Não salvou: um lote já foi concluído ou você não tem permissão');
       if (novos.length) setTimeout(() => { const j = lista().filter((x) => x.grupo === grupo); const n = j.find((x) => x.talhao === novos[0].talhao); verImagem(n ? doGrupo(n) : novos); }, 400);
     });
     const tipos = () => [...TIPOS, ...(S.tiposAp || [])];
@@ -220,33 +246,33 @@ export function criarRecomendacoes(ctx) {
     definirTipo(v?.titulo || ''); form.tipoAp.onchange = () => { form.querySelector('[data-outra]').hidden = form.tipoAp.value !== 'outra'; };
     let foto = null; // imagem pronta enviada pelo administrador
     const datas = {}; // datas mudadas à mão, por lote
-    const lotes = () => (r ? [{ nome: r.talhao, area: num(form.area.value), data: form.data.value }]
-      : talhoesMarcados(form).map((t) => ({ ...t, data: datas[t.nome] ?? form.data.value })));
-    const linhas = linhasProduto(form, form.querySelector('[data-rec-itens]'), { novo: true, ordem: true, porTalhao: !r });
-    const itensDo = (itens, t) => itens.map((it, pos) => ({ produtoId: it.produtoId, produtoNome: it.produtoNome, unid: it.unid, dose: doseEm(it, t.nome), consumo: mil(doseEm(it, t.nome) * t.area), ...(r ? {} : { pos }) })).filter((it) => it.dose > 0);
+    if (grupoR.some((x) => x.data !== r.data)) grupoR.forEach((x) => { datas[x.talhao] = x.data; });
+    const lotes = () => talhoesMarcados(form).map((t) => ({ ...t, data: datas[t.nome] ?? form.data.value }));
+    const linhas = linhasProduto(form, form.querySelector('[data-rec-itens]'), { novo: true, ordem: true, porTalhao: true, zeroSai: !!r });
+    const itensDo = (itens, t) => itens.map((it, pos) => ({ produtoId: it.produtoId, produtoNome: it.produtoNome, unid: it.unid, dose: doseEm(it, t.nome), consumo: mil(doseEm(it, t.nome) * t.area), pos })).filter((it) => it.dose > 0);
     function balanco(ts, itens) {
       const pr = {};
       itens.forEach((it) => { const x = pr[it.produtoId] ||= { id: it.produtoId, nome: it.produtoNome, unid: it.unid, precisa: 0 }; ts.forEach((t) => { x.precisa = mil(x.precisa + (t.area > 0 ? doseEm(it, t.nome) * t.area : 0)); }); });
       return Object.values(pr).map((x) => {
         const tem = Number(prodPorId(x.id)?.qtd) || 0;
-        const reservado = mil(S.recs.filter((o) => o.status === 'pendente' && o.id !== r?.id).reduce((a, o) => a + (o.itens || []).filter((i) => i.produtoId === x.id).reduce((s, i) => s + i.consumo, 0), 0));
+        const reservado = mil(S.recs.filter((o) => o.status === 'pendente' && !grupoR.some((x) => x.id === o.id)).reduce((a, o) => a + (o.itens || []).filter((i) => i.produtoId === x.id).reduce((s, i) => s + i.consumo, 0), 0));
         return { ...x, tem, reservado, falta: Math.max(0, mil(x.precisa - Math.max(0, tem - reservado))) };
       });
     }
     // lote que já está esperando com a mesma calda (ex.: a mesma imagem lançada de novo) não é lançado duas vezes
     const calda = (itens) => JSON.stringify(itens.map((i) => [i.produtoId, i.dose]).sort());
     function separar(ts, itens) {
-      const repetidos = []; if (r) return { ts, repetidos };
-      const novosLotes = ts.filter((t) => { const x = doTalhao(t.nome).find((o) => calda(o.itens) === calda(itensDo(itens, t)) && Math.abs(new Date(o.data) - new Date(t.data)) <= 7 * 86400000); if (x) repetidos.push(x); return !x; });
+      const repetidos = [];
+      const novosLotes = ts.filter((t) => { if (doGrupoR(t.nome)) return true; const x = doTalhao(t.nome).find((o) => calda(o.itens) === calda(itensDo(itens, t)) && Math.abs(new Date(o.data) - new Date(t.data)) <= 7 * 86400000); if (x) repetidos.push(x); return !x; });
       return { ts: novosLotes, repetidos };
     }
     let nomesDatas = '';
     const atualiza = () => {
-      const todosLotes = lotes(); linhas.sincronizar(r ? [] : todosLotes.map((t) => t.nome)); const itensAgora = linhas.ler(); const { ts, repetidos } = separar(todosLotes, itensAgora); const area = mil(ts.reduce((a, t) => a + (t.area > 0 ? t.area : 0), 0));
+      const todosLotes = lotes(); linhas.sincronizar(todosLotes.map((t) => t.nome)); const itensAgora = linhas.ler(); const { ts, repetidos } = separar(todosLotes, itensAgora); const area = mil(ts.reduce((a, t) => a + (t.area > 0 ? t.area : 0), 0));
       linhas.consumo(ts);
       const cx = form.querySelector('[data-rec-datas]'); const chave = ts.map((t) => t.nome).join('|') + '#' + form.data.value;
-      if (!r && chave !== nomesDatas) { nomesDatas = chave;
-        cx.innerHTML = ts.length > 1 ? `<h4>Data de cada lote</h4>${ts.map((t) => `<div class="rec-data"><span>${esc(t.nome)}</span><input type="date" data-rec-data="${esc(t.nome)}" aria-label="Data de ${esc(t.nome)}" value="${t.data}"></div>`).join('')}` : '';
+      if (chave !== nomesDatas) { nomesDatas = chave;
+        cx.innerHTML = ts.length > 1 || ts.some((t) => datas[t.nome] !== undefined) ? `<h4>Data de cada lote</h4>${ts.map((t) => `<div class="rec-data"><span>${esc(t.nome)}</span><input type="date" data-rec-data="${esc(t.nome)}" aria-label="Data de ${esc(t.nome)}" value="${t.data}"></div>`).join('')}` : '';
         cx.querySelectorAll('[data-rec-data]').forEach((inp) => inp.onchange = () => { datas[inp.dataset.recData] = inp.value; }); }
       const bal = balanco(ts, itensAgora); const vaz = num(form.vazao.value); const tq = dividirTanques(area, vaz, num(form.tanque.value)); const faltam = bal.filter((x) => x.falta > 0).length;
       const jaTem = repetidos.length ? `<p class="aviso-ia">${esc(repetidos.map((x) => x.talhao).join(', '))} já ${repetidos.length > 1 ? 'estão' : 'está'} com esta recomendação. Vou lançar só nos outros.</p>` : '';
@@ -254,11 +280,9 @@ export function criarRecomendacoes(ctx) {
         <small>${fmt(area, 2)} ha${vaz > 0 ? ` · ${fmt(vaz * area, 0)} L de calda` : ''}${tq ? ` · ${tq.cheios} tanque${tq.cheios === 1 ? '' : 's'} cheio${tq.cheios === 1 ? '' : 's'}${tq.resto ? ` + 1 de ${fmt(tq.resto, 2)} ha` : ''}` : ''}</small>
         ${bal.map((x) => `<div class="linha"><span>${x.falta > 0 ? '❌' : '✅'} ${esc(x.nome)}<small>Tem ${fmt(x.tem, 2)} ${esc(x.unid)}${x.reservado ? ` · ${fmt(x.reservado, 2)} já em outras recomendações` : ''}${x.falta > 0 ? ` · <i class="rec-falta">faltam ${fmt(x.falta, 2)} ${esc(x.unid)}</i>` : ''}</small></span><b>${fmt(x.precisa, 2)} ${esc(x.unid)}</b></div>`).join('')}</div>`);
     };
-    if (!r) {
-      form.querySelector('.ts-cab').innerHTML = '<b>Lotes</b><small>Marque todos os que vão receber esta aplicação</small>';
-      ligarTalhoes(form);
-    }
-    if (v) v.itens.forEach((it) => linhas.add(it)); else for (let i = 0; i < 3; i++) linhas.add();
+    form.querySelector('.ts-cab').innerHTML = '<b>Lotes</b><small>Marque todos os que vão receber esta aplicação</small>';
+    ligarTalhoes(form);
+    if (r) itensDoGrupo(grupoR).forEach((it) => linhas.add(it)); else if (v) v.itens.forEach((it) => linhas.add(it)); else for (let i = 0; i < 3; i++) linhas.add();
     form.querySelector('[data-rec-mais]').onclick = () => linhas.add();
     const inp = form.querySelector('[data-rec-foto]');
     if (inp) inp.onchange = async () => {
